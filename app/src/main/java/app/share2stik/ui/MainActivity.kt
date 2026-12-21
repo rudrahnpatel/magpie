@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+    private val photoVm: PhotoSoundViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -25,12 +26,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             Share2stikTheme {
                 val editor by vm.editor.collectAsStateWithLifecycle()
+                val photo by photoVm.state.collectAsStateWithLifecycle()
                 var settings by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = settings) { settings = false }
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
+                BackHandler(enabled = !settings && photo != null) { photoVm.close() }
                 when {
                     settings -> SettingsScreen(vm, onBack = { settings = false })
-                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true })
+                    photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
+                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto)
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }
                 UpdatePrompt()
@@ -54,23 +58,36 @@ class MainActivity : ComponentActivity() {
         if (intent?.action != Intent.ACTION_SEND) return
         val type = intent.type.orEmpty()
         when {
+            type.startsWith("image/") -> streamOf(intent)?.let(::openPhoto)
             type.startsWith("video/") -> {
                 val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                if (uri != null) vm.openLocal(uri)
+                if (uri != null) { photoVm.close(); vm.openLocal(uri) }
             }
             else -> {
                 val text = listOfNotNull(
                     intent.getStringExtra(Intent.EXTRA_TEXT),
                     intent.getStringExtra(Intent.EXTRA_SUBJECT),
                 ).joinToString(" ")
-                if (text.isNotBlank()) vm.openSharedText(text)
+                if (text.isNotBlank()) { photoVm.close(); vm.openSharedText(text) }
             }
         }
         // Don't re-handle the same share after rotation / process restore.
         intent.action = Intent.ACTION_MAIN
+    }
+
+    /** Photo + sound: one flow at a time, so an open video editor closes. */
+    private fun openPhoto(uri: Uri) {
+        vm.cancel()
+        photoVm.open(uri)
+    }
+
+    private fun streamOf(intent: Intent): Uri? = if (Build.VERSION.SDK_INT >= 33) {
+        intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+    } else {
+        @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
     }
 }

@@ -63,6 +63,22 @@ The gear on the main screen opens Settings:
   too old for Instagram.
 - **Clear cache**: deletes downloaded videos, work files and yt-dlp's cache (packs stay).
 
+### Photo + sound (v1.2)
+
+Put a sound on a photo: share a photo to share2stik, or tap the **photo button** on the home
+screen (system photo picker). Crop it with the same box and ratio chips as videos (1:1, 16:9,
+4:3, 3:4, Full; transparent letterbox), then give it a sound from one of three visible tabs:
+
+- **Link**: paste a reel or YouTube link (the paste button reads the clipboard and starts at
+  once); the sound is downloaded with the same yt-dlp path as shared links.
+- **File**: any audio or video file on the phone.
+- **Record**: a voice take of up to 10 s with a level meter (microphone permission is asked the
+  first time you tap Record).
+
+The same clip selector (waveform, Play clip, 10 s max) trims the sound. The result is a
+**still** sticker with sound, saved into a still pack with the usual checks, Quick add (fillers
+are copies of the picture made distinct by an invisible mark) and Add to WhatsApp.
+
 Downloads and work files live in the app cache and are removed once the sticker is made (left-
 overs older than 6 hours are cleaned at start).
 

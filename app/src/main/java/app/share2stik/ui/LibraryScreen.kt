@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.MoreVert
@@ -72,9 +73,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
+fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.net.Uri) -> Unit = {}) {
     val packs by vm.packs.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
@@ -85,6 +86,8 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
         if (uri != null) vm.openLocal(uri)
     }
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onPhoto(uri) }
+    val pickPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     val addToWhatsApp = rememberAddToWhatsApp(vm)
     val player = rememberSoundPlayer()
     var menu by remember { mutableStateOf(false) }
@@ -96,6 +99,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
                 title = { Text("share2stik") },
                 actions = {
                     IconButton(onClick = pick) { Icon(Icons.Outlined.VideoLibrary, "Pick a video") }
+                    IconButton(onClick = pickPhoto) { Icon(Icons.Outlined.AddPhotoAlternate, "Photo + sound") }
                     IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
@@ -118,12 +122,15 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    "Share a reel or YouTube video to share2stik, or pick a video from your phone.",
+                    "Share a reel or YouTube video to share2stik, or pick a video from your phone. Or put a sound on a photo.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.size(16.dp))
-                Button(onClick = pick) { Text("Pick a video") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    Button(onClick = pick) { Text("Pick a video") }
+                    androidx.compose.material3.FilledTonalButton(onClick = pickPhoto) { Text("Photo + sound") }
+                }
             }
         } else {
             LazyColumn(

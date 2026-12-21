@@ -713,6 +713,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Photo + sound hands its saved sticker over here, so the usual saved screen follows. */
+    fun showSaved(saved: Editor.Saved, log: JobLog) {
+        cancelJob()
+        _log.value = log
+        refresh()
+        _editor.value = saved
+    }
+
     fun closeEditor() {
         val s = _editor.value
         cancelJob()
