@@ -4,6 +4,7 @@
 //! adding a feature never touches JNI signatures. Results are `{"ok":true,"data":...}` or
 //! `{"ok":false,"error":"..."}`.
 
+pub mod anim_webp;
 pub mod clip;
 pub mod links;
 pub mod section;
@@ -91,6 +92,18 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                 Ok(a) => to_value(a),
                 Err(_) => to_value(validate::webp_info(&b)?),
             }
+        }
+        // Native animated WebP: raw RGBA frames file in, sticker file out (see anim_webp).
+        "encode_anim_webp" => {
+            let a: anim_webp::Args = serde_json::from_value(args.clone()).map_err(|e| format!("bad arguments: {e}"))?;
+            let out = anim_webp::encode_file(&a)?;
+            let bytes = std::fs::read(&a.out_path).map_err(|e| e.to_string())?;
+            let check = if a.w == validate::STICKER_SIDE as usize && a.h == validate::STICKER_SIDE as usize {
+                to_value(validate::check_animated_sticker(&bytes)?)?
+            } else {
+                to_value(validate::anim_info(&bytes)?)?
+            };
+            Ok(json!({"result": out, "check": check}))
         }
         "check_tray" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
