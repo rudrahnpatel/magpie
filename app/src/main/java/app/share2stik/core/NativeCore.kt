@@ -94,6 +94,7 @@ object Core {
         val trayImageFile: String?,
         val imageDataVersion: Long,
         val addedToWhatsApp: Boolean,
+        val animated: Boolean,
         val stickers: List<Sticker>,
     )
 
@@ -124,6 +125,7 @@ object Core {
             trayImageFile = o.optStringOrNull("tray_image_file"),
             imageDataVersion = o.getLong("image_data_version"),
             addedToWhatsApp = o.optBoolean("added_to_whatsapp"),
+            animated = o.optBoolean("animated"),
             stickers = List(s.length()) { parseSticker(s.getJSONObject(it)) },
         )
     }
@@ -149,8 +151,12 @@ object Core {
         }
     }
 
-    fun createPack(root: String, name: String?): Pack =
-        parsePack(obj("create_pack", root(root).put("name", name ?: JSONObject.NULL)))
+    fun createPack(root: String, name: String?, animated: Boolean): Pack =
+        parsePack(obj("create_pack", root(root).put("name", name ?: JSONObject.NULL).put("animated", animated)))
+
+    /** Throws [CoreException] when the WebP breaks WhatsApp's rules for that kind; returns its info. */
+    fun checkSticker(path: String, animated: Boolean): JSONObject =
+        obj("check_sticker", JSONObject().put("path", path).put("animated", animated))
 
     fun renamePack(root: String, pack: String, name: String): Pack =
         parsePack(obj("rename_pack", root(root).put("pack", pack).put("name", name)))
@@ -171,6 +177,7 @@ object Core {
         val sourceUrl: String?,
         val variantImagePaths: List<String>,
         val emojis: List<String> = emptyList(),
+        val encode: JSONObject? = null,
     )
 
     data class AddResult(val pack: Pack, val stickerId: String, val variantsAdded: Int, val variantsRemoved: Int, val warnings: List<String>)
@@ -185,6 +192,7 @@ object Core {
             .put("emojis", JSONArray(s.emojis))
             .put("variant_image_paths", JSONArray(s.variantImagePaths))
             .put("max_sound_ms", (limits.maxClipS * 1000).toLong())
+            .put("encode", s.encode ?: JSONObject.NULL)
         val o = obj("add_sticker", root(root).put("pack", pack).put("sticker", st))
         val w = o.getJSONArray("warnings")
         return AddResult(

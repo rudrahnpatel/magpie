@@ -47,6 +47,8 @@ import androidx.core.content.FileProvider
 import app.share2stik.Paths
 import app.share2stik.media.JobLog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.snapshotFlow
 import java.io.File
 
 /** Live log of the current job. Re-reads the log at most 4 times a second. */
@@ -72,8 +74,11 @@ fun LogPanel(lines: List<String>, fullText: () -> String, title: String, modifie
     val ctx = LocalContext.current
     val state = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(state.isScrollInProgress) {
-        if (!state.isScrollInProgress) follow = !state.canScrollForward
+    // Only a user's scroll changes following: stop when they scroll up, resume at the end.
+    LaunchedEffect(state) {
+        snapshotFlow { state.isScrollInProgress }.drop(1).collect { moving ->
+            if (!moving) follow = !state.canScrollForward
+        }
     }
     LaunchedEffect(lines.size) {
         if (follow && lines.isNotEmpty()) state.scrollToItem(lines.size - 1)

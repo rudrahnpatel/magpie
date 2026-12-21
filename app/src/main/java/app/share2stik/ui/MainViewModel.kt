@@ -7,7 +7,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.share2stik.Paths
 import app.share2stik.core.Core
+import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.Audio
+import app.share2stik.media.Crop
+import app.share2stik.media.VideoSize
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONObject
 import app.share2stik.media.DownloadException
 import app.share2stik.media.Downloader
 import app.share2stik.media.LocalImport
@@ -32,6 +38,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+/** Filmstrip thumbnails for a window of the video. */
+data class Filmstrip(val video: String = "", val startS: Double = 0.0, val spanS: Double = 0.0, val frames: List<ImageBitmap?> = emptyList()) {
+    fun sameWindow(o: Filmstrip) = video == o.video && kotlin.math.abs(startS - o.startS) < 0.05 && kotlin.math.abs(spanS - o.spanS) < 0.05
+}
 
 sealed interface Editor {
     data object Closed : Editor
@@ -59,11 +70,30 @@ sealed interface Editor {
         val duration: Double,
         val peaks: FloatArray,
         val range: Core.Range,
-        /** Time of the frame used for the sticker image (inside the clip). */
+        /** Time of the frame used for the still sticker (inside the clip). */
         val frameTime: Double,
+        /** Still preview (512, cropped, letterboxed). */
         val preview: Bitmap?,
+        val video: VideoSize?,
+        val crop: Crop = Crop(),
+        val animated: Boolean = true,
+        /** Index into [AnimatedSticker.FPS_STOPS]. */
+        val motionStop: Int = 0,
+        /** True until the user moves the slider: the encoder then picks the smoothest fps that looks fine. */
+        val autoMotion: Boolean = true,
+        val anim: AnimPreview = AnimPreview(),
         val saving: Boolean = false,
+        val savingStage: String? = null,
     ) : Editor
+
+    /** The live animated preview: the real encode of the current selection. */
+    data class AnimPreview(
+        val busy: Boolean = false,
+        val result: AnimatedSticker.Result? = null,
+        /** What [result] was made from; stale when it differs from the editor's current key. */
+        val key: String? = null,
+        val error: String? = null,
+    )
 
     data class Saved(
         val packId: String,
@@ -217,10 +247,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val duration = probe?.takeIf { it > 0 } ?: wf.durationS
                 if (duration < 0.2) throw DownloadException("This video has no usable sound.")
                 val range = Core.defaultClip(duration, wf.peaks)
-                log.add("job", "ready: ${"%.1f".format(duration)} s video · ${log.timingSummary()}")
+                val size = withContext(Dispatchers.IO) { StickerImage.videoSize(media.video) }
+                log.add("job", "ready: ${"%.1f".format(duration)} s video, ${size?.width}x${size?.height} · ${log.timingSummary()}")
                 withContext(Dispatchers.IO) { log.save(ctx) }
-                _editor.value = Editor.Ready(media, duration, wf.peaks, range, range.start, null)
+                _editor.value = Editor.Ready(
+                    media, duration, wf.peaks, range, range.start, null, size,
+                    animated = size != null, motionStop = Prefs.motionStop.value, autoMotion = Prefs.motionStop.value == 0,
+                )
                 updatePreview(range.start)
+                scheduleAnim()
             } catch (e: CancellationException) {
                 log.add("job", "cancelled")
                 withContext(NonCancellable) { log.save(ctx) }
@@ -304,6 +339,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val frame = s.frameTime.coerceIn(r.start, r.end)
         _editor.value = s.copy(range = r, frameTime = frame)
         if (frame != s.frameTime || handle != Core.Handle.END) updatePreview(frame)
+        scheduleAnim()
     }
 
     fun setFrame(t: Double) {
@@ -313,14 +349,80 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updatePreview(f)
     }
 
+    fun setCrop(c: Crop) {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (c == s.crop) return
+        _editor.value = s.copy(crop = c)
+        updatePreview(s.frameTime)
+        scheduleAnim()
+    }
+
+    fun setAnimated(on: Boolean) {
+        val s = _editor.value as? Editor.Ready ?: return
+        _editor.value = s.copy(animated = on)
+        scheduleAnim()
+    }
+
+    fun setMotion(stop: Int) {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (stop == s.motionStop && !s.autoMotion) return
+        _editor.value = s.copy(motionStop = stop, autoMotion = false)
+        scheduleAnim()
+    }
+
     private fun updatePreview(t: Double) {
         previewJob?.cancel()
         previewJob = viewModelScope.launch {
             delay(120) // debounce while dragging
             val s = _editor.value as? Editor.Ready ?: return@launch
-            val bmp = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t)) }
+            val bmp = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) }
             _editor.update { cur -> if (cur is Editor.Ready && cur.frameTime == t) cur.copy(preview = bmp) else cur }
         }
+    }
+
+    private fun Editor.Ready.animKey() = "${range.start}|${range.end}|$crop|${if (autoMotion) "auto" else motionStop}"
+
+    private fun Editor.Ready.animJob() = video?.let { AnimatedSticker.Job(media.video, it, range.start, range.length, crop) }
+
+    private var animJob: Job? = null
+    private var animSeq = 0
+
+    /** Re-encodes the animated preview ~400 ms after the last change; a newer change cancels it. */
+    private fun scheduleAnim() {
+        animJob?.cancel()
+        val s0 = _editor.value as? Editor.Ready ?: return
+        if (!s0.animated || s0.saving) return
+        if (s0.anim.key == s0.animKey() && s0.anim.result != null) return
+        _editor.update { if (it is Editor.Ready) it.copy(anim = it.anim.copy(busy = true, error = null)) else it }
+        animJob = viewModelScope.launch {
+            delay(400)
+            val s = _editor.value as? Editor.Ready ?: return@launch
+            val key = s.animKey()
+            val log = _log.value
+            try {
+                val res = encodeAnimated(s, File(s.media.jobDir, "preview_${++animSeq}.webp"), log)
+                _editor.update { cur ->
+                    if (cur !is Editor.Ready) return@update cur
+                    cur.anim.result?.file?.takeIf { it != res.file }?.delete()
+                    cur.copy(anim = Editor.AnimPreview(false, res, key), motionStop = AnimatedSticker.FPS_STOPS.indexOf(res.fps))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log?.add("error", "animated preview: ${e.message}")
+                _editor.update { if (it is Editor.Ready) it.copy(anim = it.anim.copy(busy = false, error = e.message, key = key)) else it }
+            }
+        }
+    }
+
+    private suspend fun encodeAnimated(s: Editor.Ready, out: File, log: JobLog?): AnimatedSticker.Result {
+        val job = s.animJob() ?: throw IllegalStateException("Can't read the video's size")
+        val work = File(s.media.jobDir, "anim")
+        val stop = if (s.autoMotion) AnimatedSticker.autoStop(ctx, job, work, log) else s.motionStop
+        if (s.autoMotion) _editor.update { if (it is Editor.Ready && it.autoMotion) it.copy(motionStop = stop) else it }
+        val fps = AnimatedSticker.FPS_STOPS[stop]
+        return log?.step("animated webp $fps fps") { AnimatedSticker.make(ctx, job, fps, out, work, log) }
+            ?: AnimatedSticker.make(ctx, job, fps, out, work, null)
     }
 
     // ---------- Saving ----------
@@ -329,9 +431,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun save(packId: String?, newPackName: String?, quickAdd: Boolean) {
         val s = _editor.value as? Editor.Ready ?: return
         if (s.saving) return
-        _editor.value = s.copy(saving = true)
+        animJob?.cancel()
+        _editor.value = s.copy(saving = true, savingStage = "Encoding sound…")
         val log = _log.value ?: JobLog(s.media.title ?: "sticker").also { _log.value = it }
-        log.add("job", "make sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s")
+        log.add("job", "make ${if (s.animated) "animated" else "still"} sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s, crop ${s.crop}")
+        fun stage(t: String) = _editor.update { if (it is Editor.Ready) it.copy(savingStage = t) else it }
         viewModelScope.launch {
             try {
                 val work = s.media.jobDir
@@ -345,21 +449,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                 val image = File(work, "sticker.webp")
                 val tray = File(work, "tray.png")
-                log.step("webp") {
-                    val main = withContext(Dispatchers.Default) {
-                        StickerImage.compose(StickerImage.frameAt(s.media.video, s.frameTime))
+                var encode: JSONObject
+                var anim: AnimatedSticker.Result? = null
+                if (s.animated) {
+                    stage("Encoding animation…")
+                    val ready = s.anim.result?.takeIf { s.anim.key == s.animKey() && it.file.exists() }
+                    anim = if (ready != null) {
+                        log.add("anim", "using the preview encode: ${ready.label()}")
+                        ready
+                    } else encodeAnimated(s, File(work, "anim_final.webp"), log)
+                    anim.file.copyTo(image, overwrite = true)
+                    encode = anim.encodeJson()
+                    log.add("check", "sticker.webp ${anim.label()} · ${anim.frames} frames · ${anim.durationMs} ms (sound ${info.optLong("duration_ms")} ms)")
+                    log.step("tray") {
+                        val first = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, s.range.start), s.crop, s.video) }
+                        withContext(Dispatchers.IO) { StickerImage.writeTray(first, tray) }
                     }
-                    withContext(Dispatchers.IO) {
-                        StickerImage.writeWebp(main, image)
-                        StickerImage.writeTray(main, tray)
+                } else {
+                    stage("Making the image…")
+                    log.step("webp") {
+                        val main = withContext(Dispatchers.Default) {
+                            StickerImage.compose(StickerImage.frameAt(s.media.video, s.frameTime), s.crop, s.video)
+                        }
+                        withContext(Dispatchers.IO) {
+                            StickerImage.writeWebp(main, image)
+                            StickerImage.writeTray(main, tray)
+                        }
+                        log.add("check", "sticker.webp ${image.length() / 1024} KB, tray ${tray.length() / 1024} KB")
                     }
-                    log.add("check", "sticker.webp ${image.length() / 1024} KB, tray ${tray.length() / 1024} KB")
+                    encode = JSONObject().put("kind", "still").put("frame_s", s.frameTime).put("bytes", image.length())
                 }
+                encode.put("crop", s.crop.toString())
 
-                val pack = packId ?: withContext(Dispatchers.IO) { Core.createPack(root, newPackName?.takeIf { it.isNotBlank() }).identifier }
+                val pack = packId ?: withContext(Dispatchers.IO) {
+                    Core.createPack(root, newPackName?.takeIf { it.isNotBlank() }, s.animated).identifier
+                }
                 val have = _packs.value.firstOrNull { it.pack.identifier == pack }?.status?.count ?: 0
-                val variants = if (quickAdd && have < 2) makeVariants(s, 2 - have, work) else emptyList()
+                val variants = if (quickAdd && have < 2) {
+                    stage("Making Quick-add fillers…")
+                    log.step("fillers") { makeVariants(s, 2 - have, work, anim, log) }
+                } else emptyList()
 
+                stage("Saving…")
                 val result = withContext(Dispatchers.IO) {
                     Core.addSticker(
                         root, pack,
@@ -370,13 +501,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             title = s.media.title,
                             sourceUrl = s.media.sourceUrl,
                             variantImagePaths = variants.map { it.absolutePath },
+                            encode = encode,
                         ),
                     )
                 }
                 val status = withContext(Dispatchers.IO) { Core.status(root, pack) }
-                withContext(Dispatchers.IO) { work.deleteRecursively() }
                 log.add("job", "saved to pack ${result.pack.name}: ${result.pack.stickers.size} stickers · ${log.timingSummary()}")
                 log.save(ctx)
+                withContext(Dispatchers.IO) { work.deleteRecursively() }
                 notifyWhatsApp()
                 refresh()
                 result.warnings.firstOrNull()?.let { say(it) }
@@ -384,7 +516,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false) else cur }
+                _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false, savingStage = null) else cur }
                 log.add("error", "${e.javaClass.simpleName}: ${e.message}")
                 log.save(ctx)
                 say("Couldn't make the sticker: ${e.message}")
@@ -393,24 +525,60 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Quick add: images from neighbouring frames (±0.5 s, then +1 s…) so each filler sticker is a
-     * distinct file. Falls back to slightly shifted crops if the video is too short.
+     * Quick add fillers, each a distinct file. Still: neighbouring frames (±0.5 s, ±1 s…).
+     * Animated: the same clip shifted by ±0.3 s (±0.6 s…), encoded with the settings that fit.
      */
-    private suspend fun makeVariants(s: Editor.Ready, count: Int, dir: File): List<File> = withContext(Dispatchers.Default) {
-        val offsets = listOf(0.5, -0.5, 1.0, -1.0, 1.5, -1.5)
-        val times = offsets.map { (s.frameTime + it).coerceIn(0.0, (s.duration - 0.05).coerceAtLeast(0.0)) }
-            .filter { kotlin.math.abs(it - s.frameTime) > 0.2 }.distinct()
+    private suspend fun makeVariants(s: Editor.Ready, count: Int, dir: File, anim: AnimatedSticker.Result?, log: JobLog): List<File> {
         val out = mutableListOf<File>()
         val seen = mutableSetOf<Int>()
-        for (t in times) {
-            if (out.size >= count + 1) break // one spare in case a frame is unreadable
-            val bmp = StickerImage.compose(StickerImage.frameAt(s.media.video, t))
-            val f = File(dir, "variant_${out.size}.webp")
-            StickerImage.writeWebp(bmp, f)
-            val h = f.readBytes().contentHashCode()
-            if (seen.add(h)) out += f else f.delete()
+        if (anim != null) {
+            val job = s.animJob() ?: return out
+            val latest = (s.duration - s.range.length).coerceAtLeast(0.0)
+            val starts = listOf(0.3, -0.3, 0.6, -0.6, 0.9, -0.9).map { (s.range.start + it).coerceIn(0.0, latest) }
+                .filter { kotlin.math.abs(it - s.range.start) > 0.1 }.distinct()
+            for (st in starts) {
+                if (out.size >= count) break
+                val f = File(dir, "variant_${out.size}.webp")
+                val ok = AnimatedSticker.remake(ctx, job.copy(startS = st), anim.fps, anim.rung, f, File(dir, "anim"), log)
+                val h = if (ok) f.readBytes().contentHashCode() else 0
+                if (ok && seen.add(h)) out += f else f.delete()
+            }
+            return out
         }
-        out
+        return withContext(Dispatchers.Default) {
+            val offsets = listOf(0.5, -0.5, 1.0, -1.0, 1.5, -1.5)
+            val times = offsets.map { (s.frameTime + it).coerceIn(0.0, (s.duration - 0.05).coerceAtLeast(0.0)) }
+                .filter { kotlin.math.abs(it - s.frameTime) > 0.2 }.distinct()
+            for (t in times) {
+                if (out.size >= count + 1) break // one spare in case a frame is unreadable
+                val bmp = StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video)
+                val f = File(dir, "variant_${out.size}.webp")
+                StickerImage.writeWebp(bmp, f)
+                val h = f.readBytes().contentHashCode()
+                if (seen.add(h)) out += f else f.delete()
+            }
+            out
+        }
+    }
+
+    // ---------- Filmstrip ----------
+
+    private val _filmstrip = MutableStateFlow(Filmstrip())
+    val filmstrip: StateFlow<Filmstrip> = _filmstrip
+    private var stripJob: Job? = null
+
+    /** Thumbnails across [startS, startS + spanS] for the clip selector's strip. */
+    fun loadFilmstrip(startS: Double, spanS: Double, count: Int) {
+        val s = _editor.value as? Editor.Ready ?: return
+        val want = Filmstrip(s.media.video.path, startS, spanS)
+        if (_filmstrip.value.sameWindow(want) && _filmstrip.value.frames.size == count) return
+        stripJob?.cancel()
+        stripJob = viewModelScope.launch {
+            delay(150)
+            val times = List(count) { startS + spanS * (it + 0.5) / count }
+            val bmps = StickerImage.thumbnails(s.media.video, times, 160)
+            _filmstrip.value = want.copy(frames = bmps.map { it?.asImageBitmap() })
+        }
     }
 
     fun closeEditor() {
@@ -424,7 +592,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSticker(pack: String, sticker: String) = libraryOp { Core.deleteSticker(root, pack, sticker) }
     fun deletePack(pack: String) = libraryOp { Core.deletePack(root, pack) }
     fun renamePack(pack: String, name: String) = libraryOp { Core.renamePack(root, pack, name) }
-    fun createPack(name: String?) = libraryOp { Core.createPack(root, name) }
+    fun createPack(name: String?, animated: Boolean) = libraryOp { Core.createPack(root, name, animated) }
     fun markAdded(pack: String) = libraryOp { Core.setAdded(root, pack, true) }
 
     private fun libraryOp(op: () -> Unit) {

@@ -27,3 +27,20 @@ fn ffmpeg_webp_and_png_pass() {
     let t = validate::check_tray_png(&fixture("real_tray.png")).unwrap();
     assert_eq!((t.width, t.height), (96, 96));
 }
+
+/// Made on the phone with the app's bundled ffmpeg (libwebp_anim, 15 fps, 2 s, q40, 512 px).
+#[test]
+fn phone_animated_webp_passes() {
+    let a = validate::check_animated_sticker(&fixture("real_anim_15fps.webp")).unwrap();
+    assert_eq!(a.frame_count, 30);
+    assert!(a.duration_ms <= 2000 && a.min_frame_ms >= 66, "{a:?}");
+    assert_eq!(a.loop_count, 0);
+}
+
+/// Content padded onto the 512 canvas with transparent edges: libwebp trims the first frame to
+/// the visible box, which the first-frame rule rejects (the app adds corner marks to prevent it).
+#[test]
+fn trimmed_first_frame_is_rejected() {
+    let e = validate::check_animated_sticker(&fixture("real_anim_padded.webp")).unwrap_err();
+    assert!(e.contains("first frame") || e.contains("500 KB"), "{e}");
+}

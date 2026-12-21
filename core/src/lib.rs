@@ -39,6 +39,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             "stickers_min": validate::STICKERS_MIN,
             "stickers_max": validate::STICKERS_MAX,
             "sticker_max_bytes": validate::STATIC_STICKER_MAX_BYTES,
+            "animated_sticker_max_bytes": validate::ANIMATED_STICKER_MAX_BYTES,
             "sound_max_bytes": validate::SOUND_MAX_BYTES,
         })),
         "extract_link" => to_value(links::extract(&arg::<String>(args, "text")?)),
@@ -67,7 +68,18 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         }
         "check_sticker" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
-            to_value(validate::check_static_sticker(&b)?)
+            if opt::<bool>(args, "animated")?.unwrap_or(false) {
+                to_value(validate::check_animated_sticker(&b)?)
+            } else {
+                to_value(validate::check_static_sticker(&b)?)
+            }
+        }
+        "webp_info" => {
+            let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
+            match validate::anim_info(&b) {
+                Ok(a) => to_value(a),
+                Err(_) => to_value(validate::webp_info(&b)?),
+            }
         }
         "check_tray" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
@@ -86,7 +98,10 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                         .collect();
                     Ok(json!({ "packs": packs }))
                 }
-                "create_pack" => to_value(st.create_pack(opt::<String>(args, "name")?.as_deref())?),
+                "create_pack" => to_value(st.create_pack(
+                    opt::<String>(args, "name")?.as_deref(),
+                    opt::<bool>(args, "animated")?.unwrap_or(false),
+                )?),
                 "rename_pack" => to_value(st.rename_pack(&arg::<String>(args, "pack")?, &arg::<String>(args, "name")?)?),
                 "delete_pack" => to_value(st.delete_pack(&arg::<String>(args, "pack")?)?),
                 "set_added" => to_value(st.set_added(&arg::<String>(args, "pack")?, arg(args, "added")?)?),

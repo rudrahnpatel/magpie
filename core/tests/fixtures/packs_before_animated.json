@@ -1,0 +1,30 @@
+{
+  "packs": [
+    {
+      "identifier": "pack_wlm6xpda8j",
+      "name": "My sounds 2",
+      "publisher": "share2stik",
+      "tray_image_file": "tray.png",
+      "image_data_version": 2,
+      "added_to_whatsapp": false,
+      "created_at": 1797874615117,
+      "stickers": [
+        {
+          "id": "s_13fwlqgpa0b",
+          "image_file": "s_13fwlqgpa0b.webp",
+          "sound_file": "s_13fwlqgpa0b.opus",
+          "emojis": [
+            "🔊"
+          ],
+          "accessibility_text": "Sound sticker: Video by to.pluto.n.beyond",
+          "title": "Video by to.pluto.n.beyond",
+          "source_url": "https://www.instagram.com/share/HTZL6Nj21/",
+          "variant_of": null,
+          "duration_ms": 8293,
+          "created_at": 1797874615139
+        }
+      ]
+    }
+  ],
+  "next_pack_number": 3
+}

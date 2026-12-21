@@ -100,7 +100,8 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("New pack") }, onClick = { menu = false; vm.createPack(null) })
+                            DropdownMenuItem(text = { Text("New animated pack") }, onClick = { menu = false; vm.createPack(null, true) })
+                            DropdownMenuItem(text = { Text("New still pack") }, onClick = { menu = false; vm.createPack(null, false) })
                             DropdownMenuItem(text = { Text("About") }, onClick = { menu = false; about = true })
                         }
                     }
@@ -178,7 +179,8 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
                     Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         buildString {
-                            append("${st.count} sound${if (st.count == 1) "" else "s"}")
+                            append(if (p.animated) "Animated · " else "Still · ")
+                            append("${st.count} sticker${if (st.count == 1) "" else "s"}")
                             if (st.variants > 0) append(" · ${st.variants} filler")
                             if (p.addedToWhatsApp) append(" · in WhatsApp")
                         },

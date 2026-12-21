@@ -5,6 +5,11 @@
 use serde::Serialize;
 
 pub const STATIC_STICKER_MAX_BYTES: u64 = 100 * 1024;
+pub const ANIMATED_STICKER_MAX_BYTES: u64 = 500 * 1024;
+/// WhatsApp: every frame of an animated sticker lasts at least 8 ms ...
+pub const ANIMATED_FRAME_MIN_MS: u32 = 8;
+/// ... and the whole animation at most 10 s.
+pub const ANIMATED_TOTAL_MAX_MS: u64 = 10_000;
 pub const STICKER_SIDE: u32 = 512;
 pub const TRAY_MAX_BYTES: u64 = 50 * 1024;
 pub const TRAY_SIDE_MIN: u32 = 24;
@@ -93,6 +98,119 @@ pub fn check_static_sticker(b: &[u8]) -> Result<ImageInfo, String> {
         return Err(format!("sticker is {} KB, limit is 100 KB", info.bytes / 1024));
     }
     Ok(info)
+}
+
+/// One ANMF frame of an animated WebP.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AnimFrame {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AnimInfo {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub loop_count: u16,
+    pub frame_count: usize,
+    pub duration_ms: u64,
+    pub min_frame_ms: u32,
+    pub max_frame_ms: u32,
+    pub first_frame: Option<AnimFrame>,
+}
+
+/// Walks the RIFF chunks of an animated WebP: VP8X canvas, ANIM loop count, every ANMF frame.
+pub fn anim_info(b: &[u8]) -> Result<AnimInfo, String> {
+    let base = webp_info(b)?;
+    if !base.animated {
+        return Err("not an animated WebP".into());
+    }
+    let mut loop_count = 0u16;
+    let mut frames: Vec<AnimFrame> = Vec::new();
+    let mut i = 12usize;
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let size = u32le(b, i + 4) as usize;
+        let data = i + 8;
+        if data + size > b.len() {
+            return Err(format!("WebP chunk {} runs past the end of the file", String::from_utf8_lossy(id)));
+        }
+        match id {
+            b"ANIM" if size >= 6 => loop_count = u16::from_le_bytes([b[data + 4], b[data + 5]]),
+            b"ANMF" => {
+                if size < 16 {
+                    return Err("broken ANMF frame".into());
+                }
+                frames.push(AnimFrame {
+                    x: u24le(b, data) * 2,
+                    y: u24le(b, data + 3) * 2,
+                    width: u24le(b, data + 6) + 1,
+                    height: u24le(b, data + 9) + 1,
+                    duration_ms: u24le(b, data + 12),
+                });
+            }
+            _ => {}
+        }
+        i = data + size + (size & 1);
+    }
+    if frames.is_empty() {
+        return Err("animated WebP has no frames".into());
+    }
+    Ok(AnimInfo {
+        width: base.width,
+        height: base.height,
+        bytes: base.bytes,
+        loop_count,
+        frame_count: frames.len(),
+        duration_ms: frames.iter().map(|f| f.duration_ms as u64).sum(),
+        min_frame_ms: frames.iter().map(|f| f.duration_ms).min().unwrap_or(0),
+        max_frame_ms: frames.iter().map(|f| f.duration_ms).max().unwrap_or(0),
+        first_frame: frames.first().cloned(),
+    })
+}
+
+/// An animated sticker: 512x512 animated WebP, at most 500 KB, every frame at least 8 ms, at
+/// most 10 s in total, and a first frame that covers the whole canvas (WhatsApp shows the first
+/// frame as the still preview).
+pub fn check_animated_sticker(b: &[u8]) -> Result<AnimInfo, String> {
+    let info = webp_info(b)?;
+    if info.width != STICKER_SIDE || info.height != STICKER_SIDE {
+        return Err(format!("sticker must be 512x512, got {}x{}", info.width, info.height));
+    }
+    if !info.animated {
+        return Err("sticker must be animated (this pack is animated)".into());
+    }
+    if info.bytes > ANIMATED_STICKER_MAX_BYTES {
+        return Err(format!("animated sticker is {} KB, limit is 500 KB", info.bytes / 1024));
+    }
+    let a = anim_info(b)?;
+    if a.min_frame_ms < ANIMATED_FRAME_MIN_MS {
+        return Err(format!("a frame lasts {} ms, minimum is {ANIMATED_FRAME_MIN_MS} ms", a.min_frame_ms));
+    }
+    if a.duration_ms > ANIMATED_TOTAL_MAX_MS {
+        return Err(format!("animation lasts {} ms, limit is {ANIMATED_TOTAL_MAX_MS} ms", a.duration_ms));
+    }
+    let f = a.first_frame.as_ref().unwrap();
+    if f.x != 0 || f.y != 0 || f.width != STICKER_SIDE || f.height != STICKER_SIDE {
+        return Err(format!(
+            "first frame must cover the whole 512x512 sticker, it is {}x{} at {},{}",
+            f.width, f.height, f.x, f.y
+        ));
+    }
+    Ok(a)
+}
+
+/// The check that matches a pack's kind.
+pub fn check_sticker(b: &[u8], animated: bool) -> Result<(), String> {
+    if animated {
+        check_animated_sticker(b).map(|_| ())
+    } else {
+        check_static_sticker(b).map(|_| ())
+    }
 }
 
 /// Tray icon: PNG, 24..=512 px (WhatsApp recommends 96x96), at most 50 KB.
@@ -237,6 +355,44 @@ pub(crate) mod fixtures {
         b
     }
 
+    /// Animated WebP: VP8X (animation flag) + ANIM + one ANMF per (x, y, w, h, duration).
+    pub fn webp_anim(frames: &[(u32, u32, u32, u32, u32)], pad_to: usize) -> Vec<u8> {
+        fn chunk(id: &[u8], data: &[u8]) -> Vec<u8> {
+            let mut c = id.to_vec();
+            c.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            c.extend_from_slice(data);
+            if data.len() % 2 == 1 {
+                c.push(0);
+            }
+            c
+        }
+        let mut body = b"WEBP".to_vec();
+        let mut vp8x = vec![0x12u8, 0, 0, 0];
+        vp8x.extend_from_slice(&511u32.to_le_bytes()[..3]);
+        vp8x.extend_from_slice(&511u32.to_le_bytes()[..3]);
+        body.extend(chunk(b"VP8X", &vp8x));
+        body.extend(chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+        for &(x, y, w, h, d) in frames {
+            let mut f = Vec::new();
+            f.extend_from_slice(&(x / 2).to_le_bytes()[..3]);
+            f.extend_from_slice(&(y / 2).to_le_bytes()[..3]);
+            f.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
+            f.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
+            f.extend_from_slice(&d.to_le_bytes()[..3]);
+            f.push(0);
+            f.extend_from_slice(&[0u8; 20]);
+            body.extend(chunk(b"ANMF", &f));
+        }
+        if body.len() + 8 < pad_to {
+            let fill = pad_to - body.len() - 8 - 8;
+            body.extend(chunk(b"XPAD", &vec![0u8; fill]));
+        }
+        let mut b = b"RIFF".to_vec();
+        b.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        b.extend(body);
+        b
+    }
+
     pub fn webp_vp8(w: u16, h: u16) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"RIFF\0\0\0\0WEBPVP8 ");
@@ -298,6 +454,27 @@ mod tests {
         assert!(check_static_sticker(&webp_vp8x(512, 512, false, 101 * 1024)).unwrap_err().contains("100 KB"));
         assert_eq!(webp_info(&webp_vp8(512, 512)).unwrap().width, 512);
         assert!(webp_info(b"RIFF....WAVEfmt ................").is_err());
+    }
+
+    #[test]
+    fn animated_rules() {
+        let full = (0, 0, 512, 512, 100);
+        let ok = check_animated_sticker(&webp_anim(&[full, (10, 20, 100, 50, 100), full], 4000)).unwrap();
+        assert_eq!((ok.frame_count, ok.duration_ms, ok.min_frame_ms), (3, 300, 100));
+        assert_eq!(ok.first_frame.unwrap().width, 512);
+        // A static file is not an animated sticker and vice versa.
+        assert!(check_animated_sticker(&webp_vp8x(512, 512, false, 4000)).unwrap_err().contains("animated"));
+        assert!(check_static_sticker(&webp_anim(&[full], 4000)).unwrap_err().contains("static"));
+        // Limits.
+        assert!(check_animated_sticker(&webp_anim(&[full, (0, 0, 512, 512, 5)], 4000)).unwrap_err().contains("8 ms"));
+        let long: Vec<_> = (0..101).map(|_| full).collect();
+        assert!(check_animated_sticker(&webp_anim(&long, 40_000)).unwrap_err().contains("10000"));
+        let exact: Vec<_> = (0..100).map(|_| full).collect();
+        assert_eq!(check_animated_sticker(&webp_anim(&exact, 40_000)).unwrap().duration_ms, 10_000);
+        assert!(check_animated_sticker(&webp_anim(&[full], 501 * 1024)).unwrap_err().contains("500 KB"));
+        assert!(check_animated_sticker(&webp_anim(&[(64, 64, 384, 384, 40), full], 4000)).unwrap_err().contains("first frame"));
+        assert!(check_sticker(&webp_anim(&[full], 4000), true).is_ok());
+        assert!(check_sticker(&webp_anim(&[full], 4000), false).is_err());
     }
 
     #[test]

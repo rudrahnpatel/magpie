@@ -47,6 +47,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.share2stik.Prefs
 import app.share2stik.media.JobLog
+import app.share2stik.media.AnimatedSticker
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -57,6 +60,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = vm.getApplication<android.app.Application>()
     val debug by Prefs.debug.collectAsStateWithLifecycle()
     val ipv4 by Prefs.forceIpv4.collectAsStateWithLifecycle()
+    val motion by Prefs.motionStop.collectAsStateWithLifecycle()
     val version by vm.ytDlpVersion.collectAsStateWithLifecycle()
     val updating by vm.updating.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -106,6 +110,27 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     "Force IPv4",
                     "Downloads over IPv4 only. Keep this on: on many networks the IPv6 route to Instagram/YouTube stalls and downloads hang.",
                     ipv4, Prefs::setForceIpv4,
+                )
+            }
+            Group {
+                Text("Animated stickers: Smooth ↔ Sharp", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Where the editor's slider starts. WhatsApp allows 500 KB per animated sticker: smoother means more frames and a softer " +
+                        "picture, sharper means fewer frames (never below 10 fps). At the Smooth end the app picks the smoothest frame rate that still looks good.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val stops = AnimatedSticker.FPS_STOPS
+                Slider(
+                    value = motion.toFloat(),
+                    onValueChange = { Prefs.setMotionStop(it.roundToInt()) },
+                    valueRange = 0f..(stops.size - 1).toFloat(),
+                    steps = stops.size - 2,
+                )
+                Text(
+                    if (motion == 0) "Auto (up to ${stops[0]} fps)" else "${stops[motion]} fps",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
             Group {

@@ -50,6 +50,9 @@ pub struct Pack {
     /// Set once the user has sent the pack to WhatsApp (the UI then says "Update in WhatsApp").
     #[serde(default)]
     pub added_to_whatsapp: bool,
+    /// WhatsApp packs are all-animated or all-static; packs made before animated stickers are static.
+    #[serde(default)]
+    pub animated: bool,
     pub created_at: u64,
     #[serde(default)]
     pub stickers: Vec<Sticker>,
@@ -72,6 +75,9 @@ pub struct Sticker {
     pub variant_of: Option<String>,
     #[serde(default)]
     pub duration_ms: u64,
+    /// How the image was made (kind, fps, inner size, quality, bytes), so a re-encode knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encode: Option<serde_json::Value>,
     pub created_at: u64,
 }
 
@@ -106,6 +112,8 @@ pub struct NewSticker {
     pub variant_image_paths: Vec<String>,
     /// The app's clip limit in ms, checked against the sound file.
     pub max_sound_ms: u64,
+    #[serde(default)]
+    pub encode: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -199,7 +207,7 @@ impl Store {
         self.load()
     }
 
-    pub fn create_pack(&self, name: Option<&str>) -> Result<Pack, String> {
+    pub fn create_pack(&self, name: Option<&str>, animated: bool) -> Result<Pack, String> {
         self.edit(|d| {
             if d.packs.len() >= MAX_PACKS {
                 return Err(format!("WhatsApp allows {MAX_PACKS} packs per app; delete one first"));
@@ -214,6 +222,7 @@ impl Store {
                 tray_image_file: None,
                 image_data_version: 1,
                 added_to_whatsapp: false,
+                animated,
                 created_at: now_ms(),
                 stickers: vec![],
             };
@@ -257,9 +266,16 @@ impl Store {
     ///   (real stickers replace fillers, never going below 3);
     /// - adds variants from `variant_image_paths` until the pack has 3 stickers (Quick add).
     pub fn add_sticker(&self, pack_id: &str, s: &NewSticker) -> Result<AddResult, String> {
+        let animated = self
+            .read()?
+            .packs
+            .iter()
+            .find(|p| p.identifier == pack_id)
+            .map(|p| p.animated)
+            .ok_or(format!("no pack {pack_id}"))?;
         // Check files before taking the lock: reading them can be slow.
         let image = fs::read(&s.image_path).map_err(|e| format!("cannot read sticker image: {e}"))?;
-        validate::check_static_sticker(&image)?;
+        validate::check_sticker(&image, animated)?;
         let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
         let sound_info = validate::check_opus(&sound, s.max_sound_ms)?;
         let mut warnings: Vec<String> = sound_info.warning.clone().into_iter().collect();
@@ -267,7 +283,7 @@ impl Store {
         validate::check_emojis(&emojis)?;
         let mut variant_images = Vec::new();
         for p in &s.variant_image_paths {
-            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_static_sticker(&b).map(|_| ())) {
+            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_sticker(&b, animated)) {
                 Ok(()) => variant_images.push(p.clone()),
                 Err(e) => warnings.push(format!("skipped a variant image: {e}")),
             }
@@ -282,6 +298,9 @@ impl Store {
         self.edit(|d| {
             let dir = self.pack_dir(pack_id);
             let pack = find_mut(d, pack_id)?;
+            if pack.animated != animated {
+                return Err("the pack's kind changed meanwhile; try again".into());
+            }
             if pack.stickers.len() >= STICKERS_MAX && !pack.stickers.iter().any(|x| x.variant_of.is_some()) {
                 return Err(format!("this pack is full ({STICKERS_MAX} stickers); pick or create another pack"));
             }
@@ -309,6 +328,7 @@ impl Store {
                 source_url: s.source_url.clone(),
                 variant_of: None,
                 duration_ms: sound_info.duration_ms,
+                encode: s.encode.clone(),
                 created_at: created,
             });
 
@@ -358,6 +378,7 @@ impl Store {
                     source_url: s.source_url.clone(),
                     variant_of: Some(id.clone()),
                     duration_ms: sound_info.duration_ms,
+                    encode: s.encode.clone(),
                     created_at: created,
                 });
                 added += 1;
@@ -416,7 +437,7 @@ impl Store {
         for s in &p.stickers {
             match fs::read(dir.join(&s.image_file)) {
                 Ok(b) => {
-                    if let Err(e) = validate::check_static_sticker(&b) {
+                    if let Err(e) = validate::check_sticker(&b, p.animated) {
                         issues.push(format!("{}: {e}", s.image_file));
                     }
                 }
@@ -505,7 +526,58 @@ mod tests {
             source_url: None,
             variant_image_paths: (0..variants).map(|v| w(format!("var{n}_{v}.webp"), webp_vp8x(512, 512, false, 2500 + v))).collect(),
             max_sound_ms: 10_000,
+            encode: None,
         }
+    }
+
+    fn animated_sticker(dir: &Path, n: usize, variants: usize) -> NewSticker {
+        let mut s = sticker(dir, n, 0);
+        let full = (0, 0, 512, 512, 100);
+        fs::write(&s.image_path, webp_anim(&[full, full], 3000 + n)).unwrap();
+        s.variant_image_paths = (0..variants)
+            .map(|v| {
+                let p = dir.join(format!("avar{n}_{v}.webp"));
+                fs::write(&p, webp_anim(&[full, full], 2500 + v)).unwrap();
+                p.to_string_lossy().into_owned()
+            })
+            .collect();
+        s.encode = Some(serde_json::json!({"kind": "animated", "fps": 15, "side": 448, "q": 55}));
+        s
+    }
+
+    #[test]
+    fn animated_packs_take_only_animated_stickers() {
+        let t = tmp("anim");
+        let src = tmp("animsrc");
+        let st = Store::new(&t.0);
+        let a = st.create_pack(None, true).unwrap();
+        let p = st.create_pack(None, false).unwrap();
+        assert!(a.animated && !p.animated);
+        // Quick add fills an animated pack with animated variants.
+        let r = st.add_sticker(&a.identifier, &animated_sticker(&src.0, 1, 2)).unwrap();
+        assert_eq!((r.pack.stickers.len(), r.variants_added), (3, 2));
+        assert_eq!(r.pack.stickers[0].encode.as_ref().unwrap()["fps"], 15);
+        let s = st.status(&a.identifier).unwrap();
+        assert!(s.ready, "{:?}", s.issues);
+        // Kinds never mix.
+        assert!(st.add_sticker(&a.identifier, &sticker(&src.0, 2, 0)).unwrap_err().contains("animated"));
+        assert!(st.add_sticker(&p.identifier, &animated_sticker(&src.0, 3, 0)).unwrap_err().contains("static"));
+    }
+
+    /// The store file from the phone before animated packs existed still loads, as static.
+    #[test]
+    fn old_store_file_loads_as_static() {
+        let t = tmp("old");
+        fs::write(
+            t.0.join("packs.json"),
+            include_str!("../tests/fixtures/packs_before_animated.json"),
+        )
+        .unwrap();
+        let st = Store::new(&t.0);
+        let d = st.read().unwrap();
+        assert_eq!(d.packs.len(), 1);
+        assert!(!d.packs[0].animated);
+        assert_eq!(d.next_pack_number, 3);
     }
 
     #[test]
@@ -513,10 +585,10 @@ mod tests {
         let t = tmp("store");
         let src = tmp("src");
         let st = Store::new(&t.0);
-        let p = st.create_pack(None).unwrap();
+        let p = st.create_pack(None, false).unwrap();
         assert_eq!(p.name, "My sounds 1");
-        assert_eq!(st.create_pack(Some("Gaana 🎵")).unwrap().name, "Gaana");
-        assert_eq!(st.create_pack(Some("")).unwrap().name, "My sounds 3");
+        assert_eq!(st.create_pack(Some("Gaana 🎵"), false).unwrap().name, "Gaana");
+        assert_eq!(st.create_pack(Some(""), false).unwrap().name, "My sounds 3");
 
         let r = st.add_sticker(&p.identifier, &sticker(&src.0, 1, 0)).unwrap();
         assert_eq!(r.pack.stickers.len(), 1);
@@ -545,9 +617,9 @@ mod tests {
         assert!(!st.pack_dir(&p.identifier).exists());
         assert_eq!(st.read().unwrap().packs.len(), 2);
         for _ in 0..8 {
-            st.create_pack(None).unwrap();
+            st.create_pack(None, false).unwrap();
         }
-        assert!(st.create_pack(None).unwrap_err().contains("10 packs"));
+        assert!(st.create_pack(None, false).unwrap_err().contains("10 packs"));
     }
 
     #[test]
@@ -555,7 +627,7 @@ mod tests {
         let t = tmp("bad");
         let src = tmp("badsrc");
         let st = Store::new(&t.0);
-        let p = st.create_pack(None).unwrap();
+        let p = st.create_pack(None, false).unwrap();
         let mut s = sticker(&src.0, 1, 0);
         fs::write(&s.sound_path, opus(2, 3000, 9000)).unwrap();
         assert!(st.add_sticker(&p.identifier, &s).unwrap_err().contains("mono"));
@@ -572,7 +644,7 @@ mod tests {
         let t = tmp("quick");
         let src = tmp("quicksrc");
         let st = Store::new(&t.0);
-        let p = st.create_pack(None).unwrap();
+        let p = st.create_pack(None, false).unwrap();
 
         // One sticker + 2 variants: pack is ready at once.
         let r = st.add_sticker(&p.identifier, &sticker(&src.0, 1, 3)).unwrap();
@@ -606,7 +678,7 @@ mod tests {
         let t = tmp("quick2");
         let src = tmp("quick2src");
         let st = Store::new(&t.0);
-        let p = st.create_pack(None).unwrap();
+        let p = st.create_pack(None, false).unwrap();
         st.add_sticker(&p.identifier, &sticker(&src.0, 1, 0)).unwrap();
         let r = st.add_sticker(&p.identifier, &sticker(&src.0, 2, 3)).unwrap();
         assert_eq!((r.pack.stickers.len(), r.variants_added), (3, 1));

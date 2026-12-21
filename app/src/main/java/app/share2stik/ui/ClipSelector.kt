@@ -16,6 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.ceil
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -45,6 +51,8 @@ fun ClipSelector(
     playhead: Double?,
     onChange: (start: Double, end: Double, handle: Core.Handle) -> Unit,
     modifier: Modifier = Modifier,
+    strip: Filmstrip? = null,
+    onWindow: (startS: Double, spanS: Double) -> Unit = { _, _ -> },
 ) {
     val colors = MaterialTheme.colorScheme
     val long = duration > WINDOW_S
@@ -57,12 +65,15 @@ fun ClipSelector(
     }
     val currentRange by rememberUpdatedState(range)
     val handleTouch = with(LocalDensity.current) { 28.dp.toPx() }
+    // Thumbnails for the visible window (reloaded only when the window moves).
+    LaunchedEffect(windowStart, span) { onWindow(windowStart, span) }
 
     Column(modifier) {
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(76.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .semantics { contentDescription = "Clip selector: drag the edges to trim, drag the middle to move" }
                 .pointerInput(duration, span) {
                     var handle = Core.Handle.MOVE
@@ -108,37 +119,66 @@ fun ClipSelector(
         ) {
             val w = size.width
             val h = size.height
+            val stripH = h * 0.74f
+            val waveTop = stripH + 2f
+            val waveH = h - waveTop
             val toX = { t: Double -> ((t - windowStart) / span * w).toFloat() }
-            // Bars for the visible window.
+            // Filmstrip: thumbnails across the window, centre-cropped into equal slots.
+            drawRect(colors.surfaceContainerHighest, Offset.Zero, Size(w, stripH))
+            val frames = strip?.takeIf { abs(it.startS - windowStart) < 0.05 && abs(it.spanS - span) < 0.05 }?.frames.orEmpty()
+            if (frames.isNotEmpty()) {
+                val slot = w / frames.size
+                frames.forEachIndexed { i, img ->
+                    if (img == null) return@forEachIndexed
+                    val target = slot / stripH
+                    val srcW: Int
+                    val srcH: Int
+                    if (img.width.toFloat() / img.height > target) { srcH = img.height; srcW = (img.height * target).toInt().coerceAtLeast(1) }
+                    else { srcW = img.width; srcH = (img.width / target).toInt().coerceAtLeast(1) }
+                    drawImage(
+                        img,
+                        srcOffset = IntOffset((img.width - srcW) / 2, (img.height - srcH) / 2),
+                        srcSize = IntSize(srcW, srcH),
+                        dstOffset = IntOffset((i * slot).toInt(), 0),
+                        dstSize = IntSize(ceil(slot).toInt() + 1, stripH.toInt()),
+                    )
+                }
+            }
+            // Thin waveform under the strip.
             val n = peaks.size
             if (n > 0 && duration > 0) {
-                val i0 = ((windowStart / duration) * n).toInt().coerceIn(0, n - 1)
-                val i1 = (((windowStart + span) / duration) * n).toInt().coerceIn(i0 + 1, n)
-                val count = i1 - i0
-                val barW = w / count
-                for (i in 0 until count) {
-                    val pk = peaks[i0 + i]
-                    val t = (i0 + i + 0.5) / n * duration
-                    val inSel = t >= range.start && t <= range.end
-                    val bh = max(2f, pk * (h - 16f))
-                    drawRoundRect(
-                        color = if (inSel) colors.primary else colors.outlineVariant,
-                        topLeft = Offset(i * barW + barW * 0.15f, (h - bh) / 2),
-                        size = Size(max(1f, barW * 0.7f), bh),
-                        cornerRadius = CornerRadius(barW * 0.35f),
+                val bars = (w / 3f).toInt().coerceAtLeast(1)
+                for (b in 0 until bars) {
+                    val t0 = windowStart + span * b / bars
+                    val t1 = windowStart + span * (b + 1) / bars
+                    val i0 = ((t0 / duration) * n).toInt().coerceIn(0, n - 1)
+                    val i1 = ((t1 / duration) * n).toInt().coerceIn(i0 + 1, n)
+                    var pk = 0f
+                    for (i in i0 until i1) pk = max(pk, peaks[i])
+                    val mid = (t0 + t1) / 2
+                    val inSel = mid >= range.start && mid <= range.end
+                    val bh = max(1.5f, pk * waveH)
+                    drawRect(
+                        if (inSel) colors.primary else colors.outlineVariant,
+                        Offset(b * w / bars, waveTop + (waveH - bh) / 2), Size(max(1f, w / bars - 1f), bh),
                     )
                 }
             }
             val sx = toX(range.start)
             val ex = toX(range.end)
-            drawRect(colors.primary.copy(alpha = 0.12f), Offset(sx, 0f), Size(ex - sx, h))
+            // Dim what's outside the selection.
+            val dim = colors.background.copy(alpha = 0.62f)
+            if (sx > 0) drawRect(dim, Offset.Zero, Size(sx, stripH))
+            if (ex < w) drawRect(dim, Offset(ex, 0f), Size(w - ex, stripH))
+            drawRect(colors.primary, Offset(sx, 0f), Size(ex - sx, 3f))
+            drawRect(colors.primary, Offset(sx, stripH - 3f), Size(ex - sx, 3f))
             for (x in listOf(sx, ex)) {
-                drawRoundRect(colors.primary, Offset(x - 3f, 0f), Size(6f, h), CornerRadius(3f))
-                drawRoundRect(colors.primary, Offset(x - 9f, h / 2 - 22f), Size(18f, 44f), CornerRadius(9f))
+                drawRoundRect(colors.primary, Offset(x - 5f, 0f), Size(10f, stripH), CornerRadius(5f))
+                drawRoundRect(colors.onPrimary, Offset(x - 1.5f, stripH / 2 - 14f), Size(3f, 28f), CornerRadius(1.5f))
             }
             playhead?.let {
                 val px = toX(it)
-                if (px in 0f..w) drawRect(colors.onSurface, Offset(px - 1f, 0f), Size(2f, h))
+                if (px in 0f..w) drawRect(colors.onSurface, Offset(px - 1.5f, 0f), Size(3f, h))
             }
         }
 

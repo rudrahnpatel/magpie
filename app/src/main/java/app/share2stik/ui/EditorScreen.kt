@@ -1,6 +1,35 @@
 package app.share2stik.ui
 
 import android.view.ViewGroup
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.widget.ImageView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import app.share2stik.media.AnimatedSticker
+import app.share2stik.media.Aspect
+import app.share2stik.media.Crop
+import app.share2stik.media.VideoSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.roundToInt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -206,9 +235,10 @@ private fun clock(t: Double): String {
 private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     val ctx = LocalContext.current
     val packs by vm.packs.collectAsStateWithLifecycle()
+    val strip by vm.filmstrip.collectAsStateWithLifecycle()
     val limits = Core.limits
 
-    // Player for the preview; "Play" plays the selection only.
+    // Player for the preview; "Play clip" loops the selection with sound.
     val player = remember(s.media.video) {
         ExoPlayer.Builder(ctx).build().apply {
             setMediaItem(MediaItem.fromUri(s.media.video.toURI().toString()))
@@ -222,7 +252,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     LaunchedEffect(playing, s.range) {
         if (!playing) {
             player.pause()
-            player.seekTo((s.frameTime * 1000).toLong())
+            player.seekTo(((if (s.animated) s.range.start else s.frameTime) * 1000).toLong())
             playhead = null
             return@LaunchedEffect
         }
@@ -231,48 +261,71 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         while (true) {
             val pos = player.currentPosition / 1000.0
             playhead = pos
-            if (pos >= s.range.end || player.playbackState == Player.STATE_ENDED) break
-            delay(30)
+            if (pos >= s.range.end || player.playbackState == Player.STATE_ENDED) {
+                player.seekTo((s.range.start * 1000).toLong())
+                player.play()
+            }
+            delay(40)
         }
-        playing = false
     }
-    LaunchedEffect(s.frameTime) { if (!playing) player.seekTo((s.frameTime * 1000).toLong()) }
+    LaunchedEffect(s.frameTime) { if (!playing && !s.animated) player.seekTo((s.frameTime * 1000).toLong()) }
 
-    var packChoice by rememberSaveable { mutableStateOf<String?>(null) } // null = new pack
-    var chosenOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(packs) {
-        if (!chosenOnce) {
-            // Default: newest pack with room, else a new one.
-            packChoice = packs.lastOrNull { it.status.count < 30 }?.pack?.identifier
+    // Packs of the sticker's kind only: WhatsApp packs are all-animated or all-still.
+    val kindPacks = packs.filter { it.pack.animated == s.animated }
+    var packChoice by rememberSaveable(s.animated) { mutableStateOf<String?>(null) } // null = new pack
+    var chosenOnce by rememberSaveable(s.animated) { mutableStateOf(false) }
+    LaunchedEffect(kindPacks, s.animated) {
+        if (!chosenOnce || kindPacks.none { it.pack.identifier == packChoice }) {
+            packChoice = kindPacks.lastOrNull { it.status.count < 30 }?.pack?.identifier
             chosenOnce = true
         }
     }
     var newName by rememberSaveable { mutableStateOf("") }
-    val chosen = packs.firstOrNull { it.pack.identifier == packChoice }
+    val chosen = kindPacks.firstOrNull { it.pack.identifier == packChoice }
     val haveInPack = chosen?.status?.count ?: 0
     var quickAdd by rememberSaveable { mutableStateOf(true) }
     val quickAddApplies = haveInPack < 2
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // Video preview
+        // Video, large, with the crop box on top.
         Box(
-            Modifier.fillMaxWidth().heightIn(max = 260.dp).height(220.dp).clip(MaterialTheme.shapes.medium)
+            Modifier.fillMaxWidth().height(300.dp).clip(MaterialTheme.shapes.medium)
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                factory = { c ->
-                    PlayerView(c).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                        this.player = player
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+            val v = s.video
+            val ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f
+            Box(Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 300f / 360f)) {
+                AndroidView(
+                    factory = { c ->
+                        PlayerView(c).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                            this.player = player
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        // Crop shape
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Aspect.entries.forEach { a ->
+                FilterChip(
+                    selected = s.crop.aspect == a,
+                    onClick = { vm.setCrop(Crop(a)) },
+                    label = { Text(a.label) },
+                )
+            }
         }
 
         // Selection
@@ -298,70 +351,103 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             range = s.range,
             playhead = playhead,
             onChange = { a, b, h -> vm.adjust(a, b, h) },
+            strip = strip,
+            onWindow = { ws, span -> vm.loadFilmstrip(ws, span, 8) },
         )
 
-        // Sticker image
+        // Sticker: kind, live preview, motion / frame
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(104.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (s.preview != null) Image(s.preview.asImageBitmap(), "Sticker image", Modifier.fillMaxSize().padding(6.dp))
-                    else CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = s.animated, onClick = { vm.setAnimated(true) },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2), enabled = s.video != null,
+                    ) { Text("Animated") }
+                    SegmentedButton(
+                        selected = !s.animated, onClick = { vm.setAnimated(false) },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                    ) { Text("Still") }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Sticker image", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Frame at ${clock(s.frameTime)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (s.range.length > 0.05) {
-                        Slider(
-                            value = s.frameTime.toFloat(),
-                            onValueChange = { vm.setFrame(it.toDouble()) },
-                            valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(116.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val anim = s.anim.result
+                        when {
+                            s.animated && anim != null -> AnimatedWebp(anim.file, Modifier.fillMaxSize().padding(4.dp))
+                            s.animated -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(4.dp))
+                            else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        if (s.animated) {
+                            Text("Smooth ↔ Sharp", style = MaterialTheme.typography.titleSmall)
+                            Slider(
+                                value = s.motionStop.toFloat(),
+                                onValueChange = { vm.setMotion(it.roundToInt()) },
+                                valueRange = 0f..(AnimatedSticker.FPS_STOPS.size - 1).toFloat(),
+                                steps = AnimatedSticker.FPS_STOPS.size - 2,
+                            )
+                            Text(
+                                when {
+                                    s.anim.busy -> "Encoding ${AnimatedSticker.FPS_STOPS[s.motionStop]} fps…"
+                                    s.anim.error != null -> s.anim.error
+                                    s.anim.result != null -> (if (s.autoMotion) "Auto · " else "") + s.anim.result.label()
+                                    else -> ""
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (s.anim.error != null && !s.anim.busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text("Frame at ${clock(s.frameTime)}", style = MaterialTheme.typography.titleSmall)
+                            if (s.range.length > 0.05) {
+                                Slider(
+                                    value = s.frameTime.toFloat(),
+                                    onValueChange = { vm.setFrame(it.toDouble()) },
+                                    valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
         // Pack
-        PackPicker(packs, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
+        PackPicker(kindPacks, s.animated, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
         if (quickAddApplies) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Quick add", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "WhatsApp needs 3 stickers per pack. Fill the gap with ${2 - haveInPack} copies of this sound " +
-                                    "using nearby frames, so you can add it now. New sounds replace them later.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = quickAdd, onCheckedChange = { quickAdd = it })
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Quick add", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "WhatsApp needs 3 stickers per pack. Fill the gap with ${2 - haveInPack} " +
+                                (if (s.animated) "copies of this clip shifted a little" else "copies using nearby frames") +
+                                ", so you can add it now. New stickers replace them later.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(checked = quickAdd, onCheckedChange = { quickAdd = it })
                 }
             }
         }
 
         Button(
-            onClick = { vm.save(packChoice, newName, quickAdd && quickAddApplies) },
+            onClick = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies) },
             enabled = !s.saving,
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
             if (s.saving) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 Spacer(Modifier.width(10.dp))
-                Text("Making sticker…")
+                Text(s.savingStage ?: "Making sticker…")
             } else {
-                Text("Make sticker")
+                Text(if (s.animated) "Make animated sticker" else "Make sticker")
             }
         }
         DebugPanelIfOn(vm)
@@ -369,10 +455,78 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     }
 }
 
+/**
+ * Square-ish crop box over the video: drag to move, pinch to resize; outside is dimmed.
+ * Works in fractions of the frame, so it maps 1:1 onto the video's pixels.
+ */
+@Composable
+private fun CropOverlay(crop: Crop, video: VideoSize, onChange: (Crop) -> Unit, modifier: Modifier = Modifier) {
+    val cur by rememberUpdatedState(crop)
+    val colors = MaterialTheme.colorScheme
+    Canvas(
+        modifier.pointerInput(video) {
+            detectTransformGestures { _, pan, zoom, _ ->
+                val c = cur
+                val moved = c.copy(
+                    cx = c.cx + pan.x / size.width,
+                    cy = c.cy + pan.y / size.height,
+                    scale = (c.scale * zoom).coerceIn(Crop.MIN_SCALE, 1f),
+                )
+                // Re-derive the centre from the clamped box so it never drifts past an edge.
+                val n = moved.norm(video.width, video.height)
+                onChange(moved.copy(cx = n.centerX(), cy = n.centerY()))
+            }
+        },
+    ) {
+        val n = crop.norm(video.width, video.height)
+        val l = n.left * size.width
+        val t = n.top * size.height
+        val r = n.right * size.width
+        val b = n.bottom * size.height
+        val dim = Color.Black.copy(alpha = 0.55f)
+        drawRect(dim, Offset.Zero, Size(size.width, t))
+        drawRect(dim, Offset(0f, b), Size(size.width, size.height - b))
+        drawRect(dim, Offset(0f, t), Size(l, b - t))
+        drawRect(dim, Offset(r, t), Size(size.width - r, b - t))
+        drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(2.dp.toPx()))
+        // Corner ticks: it can be resized.
+        val k = 14.dp.toPx()
+        val sw = 4.dp.toPx()
+        for ((x, y, dx, dy) in listOf(Quad(l, t, 1f, 1f), Quad(r, t, -1f, 1f), Quad(l, b, 1f, -1f), Quad(r, b, -1f, -1f))) {
+            drawLine(colors.primary, Offset(x, y), Offset(x + dx * k, y), sw)
+            drawLine(colors.primary, Offset(x, y), Offset(x, y + dy * k), sw)
+        }
+    }
+}
+
+private data class Quad(val a: Float, val b: Float, val c: Float, val d: Float)
+
+/** Plays an animated WebP (API 28+); older phones show its first frame. */
+@Composable
+fun AnimatedWebp(file: File, modifier: Modifier = Modifier) {
+    val drawable by produceState<Drawable?>(null, file) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
+                else BitmapDrawable(null, BitmapFactory.decodeFile(file.absolutePath))
+            }.getOrNull()
+        }
+    }
+    AndroidView(
+        factory = { c -> ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
+        update = { iv ->
+            iv.setImageDrawable(drawable)
+            (drawable as? Animatable)?.start()
+        },
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PackPicker(
     packs: List<Core.PackEntry>,
+    animated: Boolean,
     choice: String?,
     onChoose: (String?) -> Unit,
     newName: String,
@@ -380,14 +534,15 @@ private fun PackPicker(
 ) {
     var open by remember { mutableStateOf(false) }
     val chosen = packs.firstOrNull { it.pack.identifier == choice }
-    val label = chosen?.let { "${it.pack.name} (${it.status.count})" } ?: "New pack"
+    val kind = if (animated) "animated" else "still"
+    val label = chosen?.let { "${it.pack.name} (${it.status.count})" } ?: "New $kind pack"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
             OutlinedTextField(
                 value = label,
                 onValueChange = {},
                 readOnly = true,
-                label = { Text("Save to pack") },
+                label = { Text("Save to $kind pack") },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
@@ -401,7 +556,7 @@ private fun PackPicker(
                         onClick = { onChoose(e.pack.identifier); open = false },
                     )
                 }
-                DropdownMenuItem(text = { Text("New pack") }, onClick = { onChoose(null); open = false })
+                DropdownMenuItem(text = { Text("New $kind pack") }, onClick = { onChoose(null); open = false })
             }
         }
         if (chosen == null) {
@@ -433,7 +588,13 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (sticker != null) {
+            if (sticker != null && pack.animated) {
+                AnimatedWebp(
+                    vm.imageFile(pack.identifier, sticker.imageFile),
+                    Modifier.size(112.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
+                )
+                Spacer(Modifier.width(14.dp))
+            } else if (sticker != null) {
                 StickerThumb(
                     vm.imageFile(pack.identifier, sticker.imageFile), pack.imageDataVersion, false,
                     player.playingId == sticker.id, size = 112,
