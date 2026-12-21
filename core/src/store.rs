@@ -397,6 +397,13 @@ impl Store {
             let dir = self.pack_dir(pack_id);
             let pack = find_mut(d, pack_id)?;
             let pos = pack.stickers.iter().position(|x| x.id == sticker_id).ok_or("no such sticker")?;
+            // WhatsApp keeps serving a pack it has added; below 3 stickers it breaks there.
+            if pack.added_to_whatsapp && pack.stickers.len() <= validate::STICKERS_MIN {
+                return Err(format!(
+                    "This pack is in WhatsApp and needs at least {} stickers. Add another sticker first, or delete the whole pack.",
+                    validate::STICKERS_MIN
+                ));
+            }
             let s = pack.stickers.remove(pos);
             remove_sticker_files(&dir, &s);
             pack.image_data_version += 1;
@@ -562,6 +569,12 @@ mod tests {
         // Kinds never mix.
         assert!(st.add_sticker(&a.identifier, &sticker(&src.0, 2, 0)).unwrap_err().contains("animated"));
         assert!(st.add_sticker(&p.identifier, &animated_sticker(&src.0, 3, 0)).unwrap_err().contains("static"));
+        // A pack WhatsApp has can't drop below 3 stickers; others can.
+        st.set_added(&a.identifier, true).unwrap();
+        let first = r.pack.stickers[0].id.clone();
+        assert!(st.delete_sticker(&a.identifier, &first).unwrap_err().contains("at least 3"));
+        st.set_added(&a.identifier, false).unwrap();
+        assert_eq!(st.delete_sticker(&a.identifier, &first).unwrap().stickers.len(), 2);
     }
 
     /// The store file from the phone before animated packs existed still loads, as static.

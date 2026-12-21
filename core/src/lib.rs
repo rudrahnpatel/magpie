@@ -98,6 +98,8 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                         .collect();
                     Ok(json!({ "packs": packs }))
                 }
+                // Light: packs only, no file checks (the WhatsApp provider calls this on every query).
+                "read_packs" => Ok(json!({ "packs": st.read()?.packs })),
                 "create_pack" => to_value(st.create_pack(
                     opt::<String>(args, "name")?.as_deref(),
                     opt::<bool>(args, "animated")?.unwrap_or(false),
@@ -198,6 +200,8 @@ mod tests {
         let id = r["data"]["identifier"].as_str().unwrap().to_string();
         let l = call("list_packs", json!({"root": root}));
         assert_eq!(l["data"]["packs"][0]["status"]["needs_more"], 3);
+        let light = call("read_packs", json!({"root": root}));
+        assert_eq!(light["data"]["packs"][0]["identifier"], id.as_str());
         assert_eq!(call("pack_status", json!({"root": root, "pack": id}))["data"]["ready"], false);
         assert_eq!(call("delete_pack", json!({"root": root, "pack": id}))["ok"], true);
         std::fs::remove_dir_all(root).ok();

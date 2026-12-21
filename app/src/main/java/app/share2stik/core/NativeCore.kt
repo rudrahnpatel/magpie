@@ -143,6 +143,12 @@ object Core {
 
     private fun root(root: String) = JSONObject().put("root", root)
 
+    /** Packs only, no file checks: cheap enough for every WhatsApp provider query. */
+    fun readPacks(root: String): List<Pack> {
+        val a = obj("read_packs", root(root)).getJSONArray("packs")
+        return List(a.length()) { parsePack(a.getJSONObject(it)) }
+    }
+
     fun listPacks(root: String): List<PackEntry> {
         val a = obj("list_packs", root(root)).getJSONArray("packs")
         return List(a.length()) {

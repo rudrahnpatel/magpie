@@ -136,7 +136,7 @@ pub fn anim_info(b: &[u8]) -> Result<AnimInfo, String> {
         let id = &b[i..i + 4];
         let size = u32le(b, i + 4) as usize;
         let data = i + 8;
-        if data + size > b.len() {
+        if data.checked_add(size).is_none_or(|end| end > b.len()) {
             return Err(format!("WebP chunk {} runs past the end of the file", String::from_utf8_lossy(id)));
         }
         match id {
@@ -155,7 +155,7 @@ pub fn anim_info(b: &[u8]) -> Result<AnimInfo, String> {
             }
             _ => {}
         }
-        i = data + size + (size & 1);
+        i = data + size + (size & 1); // fits: checked above
     }
     if frames.is_empty() {
         return Err("animated WebP has no frames".into());
@@ -193,6 +193,11 @@ pub fn check_animated_sticker(b: &[u8]) -> Result<AnimInfo, String> {
     }
     if a.duration_ms > ANIMATED_TOTAL_MAX_MS {
         return Err(format!("animation lasts {} ms, limit is {ANIMATED_TOTAL_MAX_MS} ms", a.duration_ms));
+    }
+    if a.frame_count < 2 {
+        // libwebp merges identical frames: a video that never changes ends up as one frame,
+        // which WhatsApp's validator rejects as not animated.
+        return Err("animated sticker has only one frame".into());
     }
     let f = a.first_frame.as_ref().unwrap();
     if f.x != 0 || f.y != 0 || f.width != STICKER_SIDE || f.height != STICKER_SIDE {
@@ -253,10 +258,13 @@ pub fn check_opus(b: &[u8], max_ms: u64) -> Result<SoundInfo, String> {
             let mut g = [0u8; 8];
             g.copy_from_slice(&b[i + 6..i + 14]);
             let granule = u64::from_le_bytes(g);
-            if granule > pre_skip && granule != u64::MAX {
-                duration_ms = Some((granule - pre_skip) * 1000 / 48_000);
+            // -1 means "no packet ends on this page": keep looking at earlier pages.
+            if granule != u64::MAX {
+                if granule > pre_skip {
+                    duration_ms = Some((granule - pre_skip) * 1000 / 48_000);
+                }
+                break;
             }
-            break;
         }
         if i == 0 {
             break;
@@ -413,7 +421,7 @@ pub(crate) mod fixtures {
         b
     }
 
-    fn ogg_page(granule: u64, payload: &[u8]) -> Vec<u8> {
+    pub fn ogg_page(granule: u64, payload: &[u8]) -> Vec<u8> {
         let mut p = b"OggS\0\0".to_vec();
         p.extend_from_slice(&granule.to_le_bytes());
         p.extend_from_slice(&[0u8; 12]);
@@ -473,8 +481,15 @@ mod tests {
         assert_eq!(check_animated_sticker(&webp_anim(&exact, 40_000)).unwrap().duration_ms, 10_000);
         assert!(check_animated_sticker(&webp_anim(&[full], 501 * 1024)).unwrap_err().contains("500 KB"));
         assert!(check_animated_sticker(&webp_anim(&[(64, 64, 384, 384, 40), full], 4000)).unwrap_err().contains("first frame"));
-        assert!(check_sticker(&webp_anim(&[full], 4000), true).is_ok());
-        assert!(check_sticker(&webp_anim(&[full], 4000), false).is_err());
+        assert!(check_sticker(&webp_anim(&[full, full], 4000), true).is_ok());
+        assert!(check_sticker(&webp_anim(&[full, full], 4000), false).is_err());
+        // One frame (a video that never changes, merged by libwebp) is not an animated sticker.
+        assert!(check_animated_sticker(&webp_anim(&[(0, 0, 512, 512, 5000)], 4000)).unwrap_err().contains("one frame"));
+        // A chunk size that would overflow is an error, not a panic.
+        let mut bad = webp_anim(&[full, full], 4000);
+        let at = bad.windows(4).position(|w| w == b"ANMF").unwrap();
+        bad[at + 4..at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(anim_info(&bad).is_err());
     }
 
     #[test]
@@ -489,6 +504,10 @@ mod tests {
     fn opus_rules() {
         let ok = check_opus(&opus(1, 4000, 20_000), 10_000).unwrap();
         assert_eq!(ok.duration_ms, 4000);
+        // A last page with granule -1 (no packet ends there) falls back to the page before.
+        let mut cont = opus(1, 4000, 20_000);
+        cont.extend(ogg_page(u64::MAX, &[0]));
+        assert_eq!(check_opus(&cont, 10_000).unwrap().duration_ms, 4000);
         assert!(ok.warning.is_none());
         // Exactly 10 s passes; over WhatsApp's 10 s never does.
         assert!(check_opus(&opus(1, 10_000, 40_000), 10_000).is_ok());

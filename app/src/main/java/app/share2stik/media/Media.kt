@@ -182,7 +182,7 @@ object LocalImport {
                 if (c.moveToFirst()) c.getString(0) else null
             }
         }.getOrNull()
-        val ext = name?.substringAfterLast('.', "")?.takeIf { it.length in 2..5 } ?: "mp4"
+        val ext = name?.substringAfterLast('.', "")?.filter { it.isLetterOrDigit() && it.code < 128 }?.takeIf { it.length in 2..5 } ?: "mp4"
         val dest = File(jobDir, "media.$ext")
         ctx.contentResolver.openInputStream(uri)?.use { input ->
             dest.outputStream().use { input.copyTo(it) }

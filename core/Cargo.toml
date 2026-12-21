@@ -19,3 +19,6 @@ opt-level = "s"
 lto = true
 strip = true
 panic = "unwind"
+
+[dev-dependencies]
+image-webp = "0.2.5"

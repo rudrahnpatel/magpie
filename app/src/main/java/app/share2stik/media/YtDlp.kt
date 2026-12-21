@@ -31,7 +31,7 @@ object YtDlp {
 
     const val STALL_S = 90L
     private const val UPDATE_EVERY_MS = 24 * 3600_000L
-    private const val LIB_UPDATE_TIMEOUT_MS = 45_000L
+    private const val RETRY_AFTER_FAIL_MS = 3600_000L
 
     class Result(val exit: Int, val stderrTail: List<String>, val stdoutTail: List<String>, val stalled: Boolean)
 
@@ -84,13 +84,13 @@ object YtDlp {
         Tools.ensureInit(ctx)
         log.add("ytdlp", "$ " + commandLine(ctx, args))
         val p = processBuilder(ctx, args).start()
-        var lastOutput = SystemClock.elapsedRealtime()
+        val lastOutput = java.util.concurrent.atomic.AtomicLong(SystemClock.elapsedRealtime())
         val errTail = ArrayDeque<String>()
         val outTail = ArrayDeque<String>()
         fun keep(q: ArrayDeque<String>, l: String) = synchronized(q) { q.addLast(l); if (q.size > 60) q.removeFirst() }
         val tOut = Thread {
             readLines(p.inputStream) { l ->
-                lastOutput = SystemClock.elapsedRealtime()
+                lastOutput.set(SystemClock.elapsedRealtime())
                 keep(outTail, l)
                 log.add("ytdlp", l)
                 onStdout(l)
@@ -98,7 +98,7 @@ object YtDlp {
         }.apply { start() }
         val tErr = Thread {
             readLines(p.errorStream) { l ->
-                lastOutput = SystemClock.elapsedRealtime()
+                lastOutput.set(SystemClock.elapsedRealtime())
                 keep(errTail, l)
                 log.add("ytdlp!", l)
             }
@@ -108,7 +108,7 @@ object YtDlp {
             // Wake every 500 ms only to notice cancellation or a stall; the process does the work.
             while (!p.waitFor(500, TimeUnit.MILLISECONDS)) {
                 currentCoroutineContext().ensureActive()
-                if (SystemClock.elapsedRealtime() - lastOutput > STALL_S * 1000) {
+                if (SystemClock.elapsedRealtime() - lastOutput.get() > STALL_S * 1000) {
                     stalled = true
                     log.add("ytdlp!", "no output for $STALL_S s: stopping yt-dlp")
                     kill(p)
@@ -171,31 +171,26 @@ object YtDlp {
     fun updateDue(): Boolean = System.currentTimeMillis() - Prefs.ytDlpCheckedAt > UPDATE_EVERY_MS
 
     /**
-     * Updates yt-dlp to the latest stable release. First youtubedl-android's own updater (plain
-     * Java networking: it cannot take `-4`; GitHub is IPv4-only, so the broken IPv6 route doesn't
-     * bite), bounded by a timeout. If that fails or hangs, our own download with hard connect/read
-     * timeouts. Returns a message for the user.
+     * Updates yt-dlp to the latest stable release with our own downloader (GitHub API → asset →
+     * temp file → rename), which has hard connect/read timeouts. youtubedl-android's updater is
+     * not used: it reads the API with no socket timeout, a blocking read no coroutine timeout can
+     * break, and it would hold [fileLock] (and every download) for as long as it hangs.
+     * Every attempt is recorded, so a failing update is retried after [RETRY_AFTER_FAIL_MS] instead
+     * of before every download. Returns a message for the user.
      */
     suspend fun update(ctx: Context, log: JobLog): String = fileLock.withLock {
         withContext(Dispatchers.IO) {
             Tools.ensureInit(ctx)
-            val app = ctx.applicationContext
             val before = Prefs.ytDlpVersion
             log.add("update", "checking for a new yt-dlp (stable), current ${before ?: "bundled"}")
-            val t0 = SystemClock.elapsedRealtime()
-            val lib = withTimeoutOrNull(LIB_UPDATE_TIMEOUT_MS) {
-                runCatching {
-                    runInterruptible { YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE) }
-                }
+            var ok = false
+            try {
+                runInterruptible { fallbackUpdate(ctx, log) }
+                ok = true
+            } finally {
+                // Success: next check in a day. Failure: try again in an hour, not on every download.
+                Prefs.ytDlpCheckedAt = System.currentTimeMillis() - if (ok) 0 else UPDATE_EVERY_MS - RETRY_AFTER_FAIL_MS
             }
-            val ms = SystemClock.elapsedRealtime() - t0
-            val ok = when {
-                lib == null -> { log.add("update!", "library updater gave no answer in ${ms / 1000} s; using the fallback"); false }
-                lib.isFailure -> { log.add("update!", "library updater failed after $ms ms: ${lib.exceptionOrNull()?.let { it.cause?.message ?: it.message }}"); false }
-                else -> { log.add("update", "library updater: ${lib.getOrNull()} in $ms ms"); true }
-            }
-            if (!ok) fallbackUpdate(ctx, log)
-            Prefs.ytDlpCheckedAt = System.currentTimeMillis()
             val v = readVersion(ctx, log)
             log.add("update", "yt-dlp in use: ${v ?: "?"}")
             when {

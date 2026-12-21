@@ -22,6 +22,7 @@ import java.io.FileNotFoundException
 class StickerContentProvider : ContentProvider() {
 
     companion object {
+        private const val MIN_STICKERS = 3
         const val AUTHORITY = BuildConfig.STICKER_AUTHORITY
         private const val METADATA = "metadata"
         private const val STICKERS = "stickers"
@@ -77,7 +78,13 @@ class StickerContentProvider : ContentProvider() {
         return true
     }
 
-    private fun packs(): List<Core.Pack> = runCatching { Core.listPacks(root()).map { it.pack } }.getOrDefault(emptyList())
+    /**
+     * Packs WhatsApp may see: read without validating every file (this runs on each query, on a
+     * binder thread), and only those with a tray and at least 3 stickers. A pack that isn't
+     * ready is never offered, so WhatsApp never gets an empty or broken one.
+     */
+    private fun packs(): List<Core.Pack> = runCatching { Core.readPacks(root()) }.getOrDefault(emptyList())
+        .filter { it.trayImageFile != null && it.stickers.size >= MIN_STICKERS }
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
         return when (MATCHER.match(uri)) {
