@@ -70,7 +70,8 @@ object AnimatedSticker {
     interface PictureEncoder {
         /** Part of [Job.key]: different settings mean a different size model. */
         val key: String
-        suspend fun encode(ctx: Context, job: Job, fps: Int, rung: Rung, frames: Int, out: File, work: File, log: JobLog?, cpu: LongArray?): Long
+        /** [variant] 0 = the sticker, 1..3 = Quick-add fillers: must give a distinct file at the same size. */
+        suspend fun encode(ctx: Context, job: Job, fps: Int, rung: Rung, frames: Int, out: File, work: File, log: JobLog?, cpu: LongArray?, variant: Int = 0): Long
     }
 
     data class Job(
@@ -86,11 +87,16 @@ object AnimatedSticker {
         val key get() = "${proxy.dir}|${Audio.fmt(startS)}|${Audio.fmt(lengthS)}|$crop|${picture?.key}"
     }
 
-    data class Result(val file: File, val fps: Int, val rung: Rung, val bytes: Long, val frames: Int, val durationMs: Long, val cpuMs: Long = 0) {
+    data class Result(
+        val file: File, val fps: Int, val rung: Rung, val bytes: Long, val frames: Int, val durationMs: Long, val cpuMs: Long = 0,
+        /** Made with a [PictureEncoder] (background cut out). */
+        val cutout: Boolean = false,
+    ) {
         fun label() = String.format(Locale.ROOT, "%d fps · detail %d · q%d · %d KB", fps, rung.detail, rung.q, bytes / 1024)
         fun encodeJson(): JSONObject = JSONObject()
             .put("kind", "animated").put("fps", fps).put("detail", rung.detail).put("q", rung.q)
             .put("bytes", bytes).put("frames", frames).put("duration_ms", durationMs)
+            .apply { if (cutout) put("cutout", true) }
     }
 
     /** Only when even the softest picture is over 500 KB (practically never for ≤10 s). */
@@ -222,7 +228,7 @@ object AnimatedSticker {
         work.mkdirs()
         job.picture?.let {
             await(job)
-            return it.encode(ctx, job, fps, rung, frames(job.lengthS, fps), out, work, log, cpu)
+            return it.encode(ctx, job, fps, rung, frames(job.lengthS, fps), out, work, log, cpu, variant)
         }
         val sz = "${job.content.first}x${job.content.second}"
         val mask = File(work, "mask_$sz.png")
@@ -273,7 +279,7 @@ object AnimatedSticker {
                 val info = Core.checkSticker(out.absolutePath, animated = true)
                 if (job.picture == null) checkFills(out, job.content) // a cut-out is shaped by its subject
                 log?.add("check", "animated sticker ok: $info")
-                return Result(out, fps, rung, bytes, info.optInt("frame_count"), info.optLong("duration_ms"), cpu[0])
+                return Result(out, fps, rung, bytes, info.optInt("frame_count"), info.optLong("duration_ms"), cpu[0], cutout = job.picture != null)
             }
             if (i == ladder.lastIndex) throw TooBigException(fps)
             i = model.pick(fps, job.lengthS, i + 1) ?: ladder.lastIndex

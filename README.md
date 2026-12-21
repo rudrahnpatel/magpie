@@ -29,6 +29,16 @@ looping **animated sticker** with the clip's sound (or a still one).
      busy clip at a high fps just gets a softer picture, with a quiet note that a lower fps is
      sharper. Only if even the softest picture can't fit does it save at a lower fps, and say so.
    - *Still*: one frame (slider), 512×512 static WebP ≤100 KB.
+   - **Remove background** (both kinds): cuts the subject out on the phone and puts it on a
+     transparent 512×512 sticker, filling the canvas, with a white outline that follows its
+     shape. For *Animated* every frame of the clip is cut out once (15 per second, "Cutting out
+     frame 34 of 80…") and kept, so changing the crop, the Smooth ↔ Sharp slider or quality
+     never cuts out again; moving the clip only cuts out the new frames. Two models:
+     **Person · fast** (ML Kit Selfie Segmentation, in the app, people only, the default) and
+     **Any subject** (ML Kit Subject Segmentation, objects and animals too, slower; Google Play
+     services downloads it the first time). *Still* uses Any subject. When no subject is
+     found, the model is missing or the cut-out fails, the sticker keeps its background and the
+     editor says why.
 4. **Make sticker** encodes the clip as mono Opus (32 kbps, loudness-normalised) and saves the
    sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
    new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
@@ -211,8 +221,3 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - The in-app updater is off until a GitHub repo is set (see *Releases & updates*).
-
-## Roadmap
-
-- **v1.1 — Remove background:** optional on-device cut-out of the sticker image (ML Kit Subject Segmentation), saved as a transparent 512×512 WebP with the white outline. The square video frame stays as the fallback.
-- **v1.2: Photo + sound.** Pick or share a photo (accept image/* shares) and put audio on it. The audio comes from a reel or YouTube link, a local audio or video file, or a voice recording, using the same clip selector. The result is a still sticker with sound.

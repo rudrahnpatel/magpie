@@ -134,5 +134,7 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.youtubedl.library)
     implementation(libs.youtubedl.ffmpeg)
+    implementation(libs.mlkit.subject.segmentation)
+    implementation(libs.mlkit.selfie.segmentation)
     testImplementation(libs.junit)
 }

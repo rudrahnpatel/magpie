@@ -1,0 +1,158 @@
+package app.share2stik.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Remove background for animated stickers, as an [AnimatedSticker.PictureEncoder]: the cached
+ * masks and the part of the frame the sticker shows ([region], normalised; the subject's box over
+ * the whole clip inside the user's crop, so the subject fills the canvas and doesn't jump between
+ * frames). The region is fixed for the clip: probes of the size model use shorter pieces of the
+ * same clip and must show the same picture.
+ */
+data class Cutout(val masks: MaskCache.Masks, val region: RectF) : AnimatedSticker.PictureEncoder {
+    override val key: String get() = "cut|${masks.model}|${region.left},${region.top},${region.right},${region.bottom}"
+
+    override suspend fun encode(
+        ctx: Context, job: AnimatedSticker.Job, fps: Int, rung: AnimatedSticker.Rung, frames: Int,
+        out: File, work: File, log: JobLog?, cpu: LongArray?, variant: Int,
+    ): Long = CutoutEncode.encode(ctx, job, this, fps, rung, frames, out, work, log, cpu, variant)
+}
+
+/**
+ * Animated cut-out encode, all in ffmpeg (bundled build has every filter used here):
+ *
+ * proxy video → fps → crop to region → detail size → content size → RGBA ─┐
+ * masks (PGM, [MaskCache.BASE_FPS]) → framerate (blends neighbouring masks to the output fps)
+ *   → same crop → content size → soft threshold ─┬─ alphamerge with the video → pad on the 512 canvas = subject
+ *                                                └─ pad → dilation × outline px (3×3 and plus kernels
+ *                                                   alternating ≈ a round brush) = white ring
+ * ring under subject, then the almost-invisible corner marks (libwebp trims transparent edges,
+ * WhatsApp wants the first frame to cover the canvas) and the blink pixel on alternate frames
+ * (a still subject still gives ≥2 distinct frames; its alpha makes Quick-add fillers distinct)
+ * → libwebp_anim.
+ *
+ * The content and the outline are always full size (the subject's box fills the canvas); like the
+ * plain encoder, [AnimatedSticker.Rung.detail] only softens the picture (down, then back up).
+ *
+ * No `tmix` on the masks: it stamps the averaged frame with an end frame's time, which put the
+ * mask a step behind the picture (a visible background fringe on moving subjects in host tests).
+ * Temporal smoothing comes from the Person model's STREAM_MODE and the `framerate` blend.
+ */
+object CutoutEncode {
+    /** Extra room around the subject's box (fraction of its size) so soft edges aren't cut. */
+    private const val BOX_PAD = 0.04f
+
+    /** The sticker's region for this clip and crop, or null when no subject is found in it. */
+    fun region(masks: MaskCache.Masks, crop: Crop, size: VideoSize, startS: Double, lengthS: Double): RectF? {
+        val box = masks.unionBox(startS, lengthS) ?: return null
+        val px = box.width() * BOX_PAD
+        val py = box.height() * BOX_PAD
+        box.inset(-px, -py)
+        val c = crop.norm(size.width, size.height)
+        if (!box.intersect(c)) return null
+        if (box.width() * box.height() < 0.001f) return null
+        return box
+    }
+
+    /** Even pixel rect of a normalised [r] in a [w] x [h] frame, at least 2x2, inside the frame. */
+    fun pixels(r: RectF, w: Int, h: Int): Rect {
+        fun even(v: Float) = (v / 2).roundToInt() * 2
+        val cw = even(r.width() * w).coerceIn(2, w - w % 2)
+        val ch = even(r.height() * h).coerceIn(2, h - h % 2)
+        val x = even(r.left * w).coerceIn(0, w - cw)
+        val y = even(r.top * h).coerceIn(0, h - ch)
+        return Rect(x, y, x + cw, y + ch)
+    }
+
+    /** Outline width in px for an inner size (8 px at 512), as an integer number of dilation passes. */
+    fun outlinePx(inner: Int) = StickerImage.outlineFor(inner).roundToInt()
+
+    /** The ffmpeg filter that grows a grey mask by [r] px: full 3×3 and plus-shaped passes alternating (an octagon). */
+    fun dilations(r: Int): String = (0 until r).joinToString(",") { if (it % 2 == 0) "dilation" else "dilation=coordinates=90" }
+
+    suspend fun encode(
+        ctx: Context, job: AnimatedSticker.Job, cut: Cutout, fps: Int, rung: AnimatedSticker.Rung,
+        frames: Int, out: File, work: File, log: JobLog?, cpu: LongArray?, variant: Int,
+    ): Long {
+        work.mkdirs()
+        val side = StickerImage.SIDE
+        val vpx = pixels(cut.region, job.proxy.width, job.proxy.height)
+        val mpx = pixels(cut.region, cut.masks.width, cut.masks.height)
+        val o = outlinePx(side)
+        val place = placement(vpx.width(), vpx.height(), side, o)
+        val cw = place[2]
+        val ch = place[3]
+        val down = if (rung.detail < side) {
+            val k = rung.detail.toFloat() / side
+            fun even(v: Float) = max(2, (v / 2).roundToInt() * 2)
+            "scale=${even(cw * k)}:${even(ch * k)}:flags=lanczos,scale=$cw:$ch:flags=bicubic"
+        } else "scale=$cw:$ch:flags=lanczos"
+        val dots = File(work, "cut_dots.png")
+        if (!dots.exists()) writeDots(dots)
+        val blink = File(work, "cut_blink_$variant.png")
+        if (!blink.exists()) writeBlink(blink, 5 - variant)
+        val k0 = cut.masks.firstIndex(job.startS)
+        val pad = "pad=$side:$side:${place[0]}:${place[1]}"
+        val graph =
+            "[0:v]fps=$fps,crop=${vpx.width()}:${vpx.height()}:${vpx.left}:${vpx.top},$down,format=rgba[v];" +
+                "[1:v]format=gray,framerate=fps=$fps:scene=100," +
+                "crop=${mpx.width()}:${mpx.height()}:${mpx.left}:${mpx.top},scale=$cw:$ch:flags=bicubic," +
+                "lut=y='clip((val-89)*255/77,0,255)',split[ma][mb];" +
+                "[v][ma]alphamerge,$pad:color=black@0[s];" +
+                "[mb]$pad:color=black,${dilations(o)},split[r1][r2];" +
+                "[r1]lut=y=255[wh];[wh][r2]alphamerge[ring];" +
+                "[ring][s]overlay=0:0:format=auto[o0];[o0][2:v]overlay=0:0:format=auto[o1];" +
+                "[o1][3:v]overlay=0:0:format=auto:enable='mod(n,2)'[o]"
+        job.proxy.await(job.startS, job.lengthS)
+        Tools.ffmpeg(
+            ctx,
+            listOf("-loglevel", "error") + job.proxy.input(job.startS, job.lengthS, work) + listOf(
+                "-framerate", MaskCache.BASE_FPS.toString(), "-start_number", k0.toString(),
+                "-i", File(cut.masks.dir, "m_%06d.pgm").absolutePath,
+                "-i", dots.absolutePath, "-i", blink.absolutePath,
+                "-filter_complex", graph, "-map", "[o]", "-frames:v", frames.toString(), "-an",
+                "-c:v", "libwebp_anim", "-lossless", "0", "-q:v", rung.q.toString(),
+                "-compression_level", AnimatedSticker.LEVEL_FINAL.toString(),
+                "-loop", "0", "-f", "webp", out.absolutePath,
+            ),
+            log, low = true, cpuMs = cpu,
+        )
+        return out.length()
+    }
+
+    /**
+     * Where the subject's box ([bw] x [bh] px) goes on the [side] canvas: (x, y, w, h), even
+     * sizes, leaving room for the [outline] ring plus a little on every side.
+     */
+    fun placement(bw: Int, bh: Int, side: Int, outline: Int): IntArray {
+        val f = MaskOps.fit(bw, bh, side, outline + 4)
+        fun even(v: Int) = max(2, v / 2 * 2)
+        val w = even(f[2]); val h = even(f[3])
+        return intArrayOf((side - w) / 2, (side - h) / 2, w, h)
+    }
+
+    private fun writeBlink(f: File, alpha: Int) {
+        val b = Bitmap.createBitmap(StickerImage.SIDE, StickerImage.SIDE, Bitmap.Config.ARGB_8888)
+        Canvas(b).drawRect(0f, 0f, 2f, 2f, Paint().apply { color = Color.argb(alpha.coerceIn(1, 5), 255, 255, 255) })
+        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun writeDots(f: File) {
+        val o = Bitmap.createBitmap(StickerImage.SIDE, StickerImage.SIDE, Bitmap.Config.ARGB_8888)
+        val s = StickerImage.SIDE.toFloat()
+        Canvas(o).apply {
+            val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
+            for ((x, y) in listOf(0f to 0f, s - 2f to 0f, 0f to s - 2f, s - 2f to s - 2f)) drawRect(x, y, x + 2, y + 2, dot)
+        }
+        f.outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
