@@ -171,7 +171,8 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                             p.fraction != null -> "Downloading the sound…"
                             else -> "Finding the video…"
                         }
-                        setSound(PhotoSound.Loading(stage, p.fraction, p.detail))
+                        // yt-dlp's reader thread: don't bring "Downloading…" back after Cancel.
+                        _state.update { if (it?.sound is PhotoSound.Loading) it.copy(sound = PhotoSound.Loading(stage, p.fraction, p.detail)) else it }
                     }
                 }
             }.let { Fetched(it.video, it.title, it.sourceUrl, wholeTake = false) }
@@ -364,7 +365,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                 log.save(ctx)
                 ctx.contentResolver.notifyChange(StickerContentProvider.METADATA_URI, null)
                 result.warnings.firstOrNull()?.let { _message.value = it }
-                close()
+                closeNow()
                 onSaved(Editor.Saved(pack, result.pack.name, shareCopy, title, result, status), log)
             } catch (e: CancellationException) {
                 throw e
@@ -377,8 +378,13 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Closes the flow and deletes its work files. */
+    /** Closes the flow and deletes its work files. Ignored while saving (the save closes it itself). */
     fun close() {
+        if (_state.value?.saving == true) return
+        closeNow()
+    }
+
+    private fun closeNow() {
         soundJob?.cancel()
         previewJob?.cancel()
         meterJob?.cancel()

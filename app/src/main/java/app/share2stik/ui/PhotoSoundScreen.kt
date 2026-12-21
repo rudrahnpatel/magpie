@@ -98,7 +98,7 @@ fun PhotoSoundScreen(pvm: PhotoSoundViewModel, vm: MainViewModel, s: PhotoState)
     Scaffold(
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = { pvm.close() }) { Icon(Icons.Outlined.Close, "Close") } },
+                navigationIcon = { IconButton(onClick = { pvm.close() }, enabled = !s.saving) { Icon(Icons.Outlined.Close, "Close") } },
                 title = { Text("Photo + sound", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
@@ -202,7 +202,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 Text(s.savingStage ?: "Making sticker…")
             } else Text("Make sticker")
         }
-        if (!ready && !s.saving) {
+        if (!ready && !s.saving && s.photoError == null) {
             Text(
                 if (s.photo == null) "Waiting for the photo…" else "Pick a sound first.",
                 style = MaterialTheme.typography.bodySmall,
@@ -355,7 +355,7 @@ private fun SoundPanel(s: PhotoState, pvm: PhotoSoundViewModel, vm: MainViewMode
                     Text(snd.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (snd.suggestUpdate) FilledTonalButton(onClick = { vm.updateYtDlp() }) { Text("Update yt-dlp") }
                 }
-                is PhotoSound.Ready -> ClipEditor(snd, pvm)
+                is PhotoSound.Ready -> ClipEditor(snd, pvm, s.saving)
                 else -> {}
             }
         }
@@ -399,7 +399,7 @@ private fun LevelMeter(level: Float) {
 
 /** Play the clip and trim it with the same selector (and Rust clip rules) as the video editor. */
 @Composable
-private fun ClipEditor(snd: PhotoSound.Ready, pvm: PhotoSoundViewModel) {
+private fun ClipEditor(snd: PhotoSound.Ready, pvm: PhotoSoundViewModel, saving: Boolean) {
     val ctx = LocalContext.current
     val player = remember(snd.file) {
         ExoPlayer.Builder(ctx).build().apply {
@@ -410,6 +410,7 @@ private fun ClipEditor(snd: PhotoSound.Ready, pvm: PhotoSoundViewModel) {
     DisposableEffect(player) { onDispose { player.release() } }
     var playing by remember(snd.file) { mutableStateOf(false) }
     var playhead by remember { mutableStateOf<Double?>(null) }
+    LaunchedEffect(saving) { if (saving) playing = false }
     LaunchedEffect(playing, snd.range) {
         if (!playing) {
             player.pause()
