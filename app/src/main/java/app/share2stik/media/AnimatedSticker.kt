@@ -290,10 +290,24 @@ object AnimatedSticker {
             log?.add("anim", String.format(Locale.ROOT, "encode %d fps detail %d q%d: %d KB (predicted %d KB) in %.1f s, cpu ≥%.1f s",
                 fps, rung.detail, rung.q, bytes / 1024, predicted / 1024, (System.nanoTime() - t0) / 1e9, cpu[0] / 1000.0))
             if (bytes <= MAX_BYTES) {
+                var used = rung
+                var size = bytes
+                // Over-predicted (the sample was busier than the clip): with the learned correction a
+                // sharper rung may fit. One try; keep it only if it really fits.
+                val better = model.pick(fps, job.lengthS)
+                if (bytes < TARGET * 3 / 4 && better != null && better < i) {
+                    val up = File(out.parentFile, out.name + ".up.webp")
+                    val r2 = ladder[better]
+                    val t1 = System.nanoTime()
+                    val b2 = encode(ctx, job, fps, r2, up, work, log, cpu)
+                    log?.add("anim", String.format(Locale.ROOT, "step up %d fps detail %d q%d: %d KB in %.1f s%s",
+                        fps, r2.detail, r2.q, b2 / 1024, (System.nanoTime() - t1) / 1e9, if (b2 <= MAX_BYTES) "" else ", over: kept the first"))
+                    if (b2 <= MAX_BYTES && up.renameTo(out)) { used = r2; size = b2 } else up.delete()
+                }
                 val info = Core.checkSticker(out.absolutePath, animated = true)
                 if (job.picture == null) checkFills(out, job.content) // a cut-out is shaped by its subject
                 log?.add("check", "animated sticker ok: $info")
-                return Result(out, fps, rung, bytes, info.optInt("frame_count"), info.optLong("duration_ms"), cpu[0], cutout = job.picture != null)
+                return Result(out, fps, used, size, info.optInt("frame_count"), info.optLong("duration_ms"), cpu[0], cutout = job.picture != null)
             }
             if (i == ladder.lastIndex) throw TooBigException(fps)
             i = model.pick(fps, job.lengthS, i + 1) ?: ladder.lastIndex

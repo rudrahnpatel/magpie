@@ -634,7 +634,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val res = log?.step("animated webp $fps fps") {
                             AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, log)
                         } ?: AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, null)
-                        setVariants(key) { it.copy(results = it.results + (next to res), working = null) }
+                        // The model learned from this encode: refresh the estimates, and Auto's choice while it's on.
+                        val est = AnimatedSticker.FPS_STOPS.indices.associateWith { model.estimateLabel(AnimatedSticker.FPS_STOPS[it], job.lengthS) }
+                        _editor.update { cur ->
+                            if (cur !is Editor.Ready || cur.variants.key != key) cur
+                            else cur.copy(
+                                motionStop = if (cur.autoMotion) model.autoStop(job.lengthS) else cur.motionStop,
+                                variants = cur.variants.copy(results = cur.variants.results + (next to res), working = null, estimates = cur.variants.estimates + est),
+                            )
+                        }
                     } catch (e: AnimatedSticker.TooBigException) {
                         log?.add("anim", "$fps fps: ${e.message}")
                         setVariants(key) { it.copy(failed = it.failed + (next to (e.message ?: "too big")), working = null) }
