@@ -1,1 +1,2 @@
 - [share2stik_architecture.md](share2stik_architecture.md) — Rust core + Kotlin shell, share → download → trim → encode → pack → WhatsApp flow, Quick add variants, 10 s clip limit
+- [photo_plus_sound.md](photo_plus_sound.md) — v1.2: photo (share/picker) + sound from link, file or voice take → still sticker with sound in a still pack

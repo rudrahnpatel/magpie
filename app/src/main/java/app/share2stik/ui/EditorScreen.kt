@@ -460,7 +460,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
  * Works in fractions of the frame, so it maps 1:1 onto the video's pixels.
  */
 @Composable
-private fun CropOverlay(crop: Crop, video: VideoSize, onChange: (Crop) -> Unit, modifier: Modifier = Modifier) {
+internal fun CropOverlay(crop: Crop, video: VideoSize, onChange: (Crop) -> Unit, modifier: Modifier = Modifier) {
     val cur by rememberUpdatedState(crop)
     val colors = MaterialTheme.colorScheme
     Canvas(

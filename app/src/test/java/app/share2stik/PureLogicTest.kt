@@ -21,11 +21,11 @@ class PureLogicTest {
 
     @Test
     fun downloadErrorsAreReadable() {
-        assertTrue(Downloader.friendlyError("ERROR: [Instagram] abc: Requested content is not available, rate-limit reached or login required").contains("login"))
-        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Sign in to confirm you're not a bot").contains("login"))
-        assertTrue(Downloader.friendlyError("ERROR: Unsupported URL: https://example.com").contains("isn't a video"))
-        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Unable to extract nsig").contains("Update yt-dlp"))
-        assertEquals("Download failed: boom", Downloader.friendlyError("WARNING: x\nERROR: boom"))
+        assertTrue(Downloader.friendlyError("ERROR: [Instagram] abc: Requested content is not available, rate-limit reached or login required").message!!.contains("login"))
+        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Sign in to confirm you're not a bot").message!!.contains("login"))
+        assertTrue(Downloader.friendlyError("ERROR: Unsupported URL: https://example.com").message!!.contains("isn't a video"))
+        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Unable to extract nsig").message!!.contains("Update yt-dlp"))
+        assertEquals("Download failed: boom", Downloader.friendlyError("WARNING: x\nERROR: boom").message)
     }
 
     @Test
