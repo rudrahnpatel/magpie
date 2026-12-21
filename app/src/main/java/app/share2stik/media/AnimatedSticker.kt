@@ -46,6 +46,8 @@ object AnimatedSticker {
         val startS: Double,
         val lengthS: Double,
         val crop: Crop,
+        /** Remove background: cut the subject out with these masks ([CutoutEncode]). */
+        val cutout: Cutout? = null,
     ) {
         val ratio get() = crop.ratio(videoSize.width, videoSize.height)
     }
@@ -71,6 +73,7 @@ object AnimatedSticker {
      * floor(length × fps) so the animation never runs past the sound (and never past 10 s).
      */
     suspend fun encode(ctx: Context, job: Job, fps: Int, rung: Rung, startS: Double, lengthS: Double, out: File, work: File, log: JobLog?): Long {
+        job.cutout?.let { return CutoutEncode.encode(ctx, job, it, fps, rung, startS, lengthS, frames(lengthS, fps), out, work, log) }
         work.mkdirs()
         val mask = File(work, "mask_${rung.side}.png")
         val overlay = File(work, "overlay_${rung.side}.png")
@@ -110,7 +113,7 @@ object AnimatedSticker {
     private suspend fun probe(ctx: Context, job: Job, fps: Int, rung: Rung, work: File, log: JobLog?): Long {
         val len = sampleLen(job)
         val start = job.startS + (job.lengthS - len) / 2
-        val key = "${job.video.absolutePath}|$start|$len|${job.crop}|$fps|$rung"
+        val key = "${job.video.absolutePath}|$start|$len|${job.crop}|${job.cutout?.key}|$fps|$rung"
         val bytes = probeCache[key] ?: run {
             val f = File(work, "probe.webp")
             encode(ctx, job, fps, rung, start, len, f, work, null).also { f.delete(); probeCache[key] = it }

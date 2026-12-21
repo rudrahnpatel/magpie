@@ -8,6 +8,11 @@ import androidx.lifecycle.viewModelScope
 import app.share2stik.Paths
 import app.share2stik.core.Core
 import app.share2stik.media.AnimatedSticker
+import app.share2stik.media.BackgroundRemover
+import app.share2stik.media.CutModel
+import app.share2stik.media.Cutout
+import app.share2stik.media.CutoutEncode
+import app.share2stik.media.MaskCache
 import app.share2stik.media.Audio
 import app.share2stik.media.Crop
 import app.share2stik.media.VideoSize
@@ -84,6 +89,13 @@ sealed interface Editor {
         val anim: AnimPreview = AnimPreview(),
         val saving: Boolean = false,
         val savingStage: String? = null,
+        /** Still only: cut the subject out of the frame ([app.share2stik.media.BackgroundRemover]). */
+        val removeBg: Boolean = false,
+        /** Why the last still preview kept its background (no subject, model missing …), else null. */
+        val cutoutNote: String? = null,
+        /** Animated cut-out: which model, and how far segmenting the clip's frames is (null = idle). */
+        val cutModel: CutModel = CutModel.PERSON,
+        val cutProgress: MaskCache.Progress? = null,
     ) : Editor
 
     /** The live animated preview: the real encode of the current selection. */
@@ -360,6 +372,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAnimated(on: Boolean) {
         val s = _editor.value as? Editor.Ready ?: return
         _editor.value = s.copy(animated = on)
+        if (!on && s.removeBg) prepareStillCutout()
         scheduleAnim()
     }
 
@@ -375,12 +388,100 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob = viewModelScope.launch {
             delay(120) // debounce while dragging
             val s = _editor.value as? Editor.Ready ?: return@launch
-            val bmp = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) }
-            _editor.update { cur -> if (cur is Editor.Ready && cur.frameTime == t) cur.copy(preview = bmp) else cur }
+            val (bmp, note) = stillImage(s, t, _log.value)
+            _editor.update { cur ->
+                if (cur is Editor.Ready && cur.frameTime == t && cur.removeBg == s.removeBg && cur.crop == s.crop) cur.copy(preview = bmp, cutoutNote = note) else cur
+            }
         }
     }
 
-    private fun Editor.Ready.animKey() = "${range.start}|${range.end}|$crop|${if (autoMotion) "auto" else motionStop}"
+    fun setRemoveBg(on: Boolean) {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (on == s.removeBg) return
+        _editor.value = s.copy(removeBg = on, cutoutNote = null)
+        if (s.animated) { scheduleAnim(); return }
+        if (on) prepareStillCutout() else updatePreview(s.frameTime)
+    }
+
+    /** Still cut-out: make sure the Play services model is there, then redraw the preview. */
+    private fun prepareStillCutout() {
+        viewModelScope.launch {
+            BackgroundRemover.prepare(ctx, _log.value)
+            (_editor.value as? Editor.Ready)?.takeIf { it.removeBg && !it.animated }?.let { updatePreview(it.frameTime) }
+        }
+        (_editor.value as? Editor.Ready)?.let { updatePreview(it.frameTime) }
+    }
+
+    /**
+     * The still sticker image at [t]: the cut-out when "Remove background" is on and works,
+     * otherwise the normal cropped frame. Second value: why the cut-out wasn't used (null if it was or wasn't asked for).
+     */
+    private suspend fun stillImage(s: Editor.Ready, t: Double, log: JobLog?): Pair<Bitmap, String?> {
+        if (s.removeBg && !s.animated) {
+            val note = when (val st = BackgroundRemover.state.value) {
+                is BackgroundRemover.ModelState.Ready -> {
+                    val frame = StickerImage.frameAt(s.media.video, t, BackgroundRemover.GRAB_MAX)
+                    if (frame != null) {
+                        try {
+                            return BackgroundRemover.cutout(frame, s.crop, s.video, log) to null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: BackgroundRemover.NoSubjectException) {
+                            e.message
+                        } catch (e: Exception) {
+                            log?.add("cutout!", "${e.javaClass.simpleName}: ${e.message}")
+                            "Cut-out failed: ${e.message}"
+                        }
+                    } else "Couldn't read this frame"
+                }
+                is BackgroundRemover.ModelState.Unavailable -> st.reason
+                else -> "The cut-out model is still downloading"
+            }
+            val plain = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) }
+            return plain to note
+        }
+        return withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) } to null
+    }
+
+    fun setCutModel(m: CutModel) {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (m == s.cutModel) return
+        _editor.value = s.copy(cutModel = m, cutoutNote = null)
+        scheduleAnim()
+    }
+
+    /**
+     * The animated job, with the subject cut out when "Remove background" is on: segments the
+     * clip's frames not cached yet ([MaskCache], progress in [Editor.Ready.cutProgress]), then
+     * the subject's box over the clip inside the crop. Falls back to the plain job with a note.
+     */
+    private suspend fun animJobFor(s: Editor.Ready, log: JobLog?, startS: Double = s.range.start, lengthS: Double = s.range.length): AnimatedSticker.Job? {
+        val job = s.animJob() ?: return null
+        if (!s.removeBg || s.video == null) return job
+        fun note(n: String?) = _editor.update { if (it is Editor.Ready) it.copy(cutoutNote = n, cutProgress = null) else it }
+        return try {
+            val masks = MaskCache.ensure(ctx, s.media.video, s.video, s.media.jobDir, s.cutModel, startS, lengthS, log) { p ->
+                _editor.update { if (it is Editor.Ready) it.copy(cutProgress = p) else it }
+            }
+            val region = CutoutEncode.region(masks, s.crop, s.video, s.range.start, s.range.length)
+            if (region == null) {
+                note(if (s.cutModel == CutModel.PERSON) "No person found in this clip (try Any subject)" else "No clear subject found in this clip")
+                job
+            } else {
+                note(null)
+                job.copy(cutout = Cutout(masks, region))
+            }
+        } catch (e: CancellationException) {
+            _editor.update { if (it is Editor.Ready) it.copy(cutProgress = null) else it }
+            throw e
+        } catch (e: Exception) {
+            log?.add("cutout!", "${e.javaClass.simpleName}: ${e.message}")
+            note("Cut-out failed: ${e.message}")
+            job
+        }
+    }
+
+    private fun Editor.Ready.animKey() = "${range.start}|${range.end}|$crop|${if (autoMotion) "auto" else motionStop}|${if (removeBg) cutModel.name else "-"}"
 
     private fun Editor.Ready.animJob() = video?.let { AnimatedSticker.Job(media.video, it, range.start, range.length, crop) }
 
@@ -416,13 +517,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun encodeAnimated(s: Editor.Ready, out: File, log: JobLog?): AnimatedSticker.Result {
-        val job = s.animJob() ?: throw IllegalStateException("Can't read the video's size")
+        val job = animJobFor(s, log) ?: throw IllegalStateException("Can't read the video's size")
         val work = File(s.media.jobDir, "anim")
-        val stop = if (s.autoMotion) AnimatedSticker.autoStop(ctx, job, work, log) else s.motionStop
-        if (s.autoMotion) _editor.update { if (it is Editor.Ready && it.autoMotion) it.copy(motionStop = stop) else it }
-        val fps = AnimatedSticker.FPS_STOPS[stop]
-        return log?.step("animated webp $fps fps") { AnimatedSticker.make(ctx, job, fps, out, work, log) }
-            ?: AnimatedSticker.make(ctx, job, fps, out, work, null)
+        suspend fun encode(j: AnimatedSticker.Job): AnimatedSticker.Result {
+            val stop = if (s.autoMotion) AnimatedSticker.autoStop(ctx, j, work, log) else s.motionStop
+            if (s.autoMotion) _editor.update { if (it is Editor.Ready && it.autoMotion) it.copy(motionStop = stop) else it }
+            val fps = AnimatedSticker.FPS_STOPS[stop]
+            return log?.step("animated webp $fps fps") { AnimatedSticker.make(ctx, j, fps, out, work, log) }
+                ?: AnimatedSticker.make(ctx, j, fps, out, work, null)
+        }
+        if (job.cutout == null) return encode(job)
+        return try {
+            encode(job)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AnimatedSticker.TooBigException) {
+            throw e
+        } catch (e: Exception) {
+            // The cut-out graph failed in ffmpeg: keep the sticker, with its background.
+            log?.add("cutout!", "cut-out encode failed, encoding with the background: ${e.message}")
+            _editor.update { if (it is Editor.Ready) it.copy(cutoutNote = "Cut-out encode failed") else it }
+            encode(job.copy(cutout = null))
+        }
     }
 
     // ---------- Saving ----------
@@ -434,7 +550,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         animJob?.cancel()
         _editor.value = s.copy(saving = true, savingStage = "Encoding sound…")
         val log = _log.value ?: JobLog(s.media.title ?: "sticker").also { _log.value = it }
-        log.add("job", "make ${if (s.animated) "animated" else "still"} sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s, crop ${s.crop}")
+        log.add("job", "make ${if (s.animated) "animated" else if (s.removeBg) "still cut-out" else "still"} sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s, crop ${s.crop}")
         fun stage(t: String) = _editor.update { if (it is Editor.Ready) it.copy(savingStage = t) else it }
         viewModelScope.launch {
             try {
@@ -452,7 +568,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var encode: JSONObject
                 var anim: AnimatedSticker.Result? = null
                 if (s.animated) {
-                    stage("Encoding animation…")
+                    stage(if (s.removeBg) "Cutting out and encoding…" else "Encoding animation…")
                     val ready = s.anim.result?.takeIf { s.anim.key == s.animKey() && it.file.exists() }
                     anim = if (ready != null) {
                         log.add("anim", "using the preview encode: ${ready.label()}")
@@ -466,11 +582,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         withContext(Dispatchers.IO) { StickerImage.writeTray(first, tray) }
                     }
                 } else {
-                    stage("Making the image…")
+                    if (s.removeBg) {
+                        stage("Getting the cut-out model…")
+                        // Don't let a stalled model download hold the Make button: fall back after 20 s.
+                        kotlinx.coroutines.withTimeoutOrNull(20_000) { BackgroundRemover.prepare(ctx, log) }
+                    }
+                    stage(if (s.removeBg) "Cutting out the subject…" else "Making the image…")
+                    var cutout = false
                     log.step("webp") {
-                        val main = withContext(Dispatchers.Default) {
-                            StickerImage.compose(StickerImage.frameAt(s.media.video, s.frameTime), s.crop, s.video)
-                        }
+                        val (main, note) = stillImage(s, s.frameTime, log)
+                        cutout = s.removeBg && note == null
+                        if (s.removeBg && note != null) say("Kept the background: $note")
                         withContext(Dispatchers.IO) {
                             StickerImage.writeWebp(main, image)
                             StickerImage.writeTray(main, tray)
@@ -478,6 +600,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         log.add("check", "sticker.webp ${image.length() / 1024} KB, tray ${tray.length() / 1024} KB")
                     }
                     encode = JSONObject().put("kind", "still").put("frame_s", s.frameTime).put("bytes", image.length())
+                    if (cutout) encode.put("cutout", true)
                 }
                 encode.put("crop", s.crop.toString())
 
@@ -532,14 +655,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val out = mutableListOf<File>()
         val seen = mutableSetOf<Int>()
         if (anim != null) {
-            val job = s.animJob() ?: return out
+            val job = animJobFor(s, log, s.range.start - 0.9, s.range.length + 1.8) ?: return out
             val latest = (s.duration - s.range.length).coerceAtLeast(0.0)
             val starts = listOf(0.3, -0.3, 0.6, -0.6, 0.9, -0.9).map { (s.range.start + it).coerceIn(0.0, latest) }
                 .filter { kotlin.math.abs(it - s.range.start) > 0.1 }.distinct()
             for (st in starts) {
                 if (out.size >= count) break
                 val f = File(dir, "variant_${out.size}.webp")
-                val ok = AnimatedSticker.remake(ctx, job.copy(startS = st), anim.fps, anim.rung, f, File(dir, "anim"), log)
+                val ok = try {
+                    AnimatedSticker.remake(ctx, job.copy(startS = st), anim.fps, anim.rung, f, File(dir, "anim"), log)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log.add("error", "filler at ${Audio.fmt(st)} s: ${e.message}")
+                    false
+                }
                 val h = if (ok) f.readBytes().contentHashCode() else 0
                 if (ok && seen.add(h)) out += f else f.delete()
             }
@@ -551,7 +681,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 .filter { kotlin.math.abs(it - s.frameTime) > 0.2 }.distinct()
             for (t in times) {
                 if (out.size >= count + 1) break // one spare in case a frame is unreadable
-                val bmp = StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video)
+                val bmp = stillImage(s, t, log).first
                 val f = File(dir, "variant_${out.size}.webp")
                 StickerImage.writeWebp(bmp, f)
                 val h = f.readBytes().contentHashCode()

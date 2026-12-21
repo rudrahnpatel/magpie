@@ -1,3 +1,4 @@
 - [share2stik_architecture.md](share2stik_architecture.md) — Rust core + Kotlin shell, share → download → trim → encode → pack → WhatsApp flow, Quick add variants, 10 s clip limit
 - [download_ipv6_and_ytdlp_update.md](download_ipv6_and_ytdlp_update.md) — hanging downloads: force IPv4, own yt-dlp runner, auto-update, honest errors, progress, CPU fix, debug log
 - [animated_stickers_and_crop.md](animated_stickers_and_crop.md) — animated WebP stickers with the 500 KB size search (Smooth ↔ Sharp), crop box + aspect chips, pack kinds, video-first editor
+- [remove_background.md](remove_background.md) — v1.1 "Remove background": per-frame mask cache (15 fps, uncropped, segment once) + ffmpeg cut-out/outline encode for animated stickers, Person (selfie) vs Any subject models, still cut-out with exact round outline

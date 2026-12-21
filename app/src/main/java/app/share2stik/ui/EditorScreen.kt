@@ -368,6 +368,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                         shape = SegmentedButtonDefaults.itemShape(1, 2),
                     ) { Text("Still") }
                 }
+                RemoveBgRow(s, vm)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.size(116.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),

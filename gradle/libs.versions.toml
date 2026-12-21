@@ -8,6 +8,8 @@ coreKtx = "1.20.0"
 media3 = "1.11.2"
 youtubedl = "0.18.1"
 junit = "4.13.2"
+mlkitSubjectSegmentation = "16.0.0-beta1"
+mlkitSelfieSegmentation = "16.0.0-beta6"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -25,6 +27,8 @@ media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 youtubedl-library = { module = "io.github.junkfood02.youtubedl-android:library", version.ref = "youtubedl" }
 youtubedl-ffmpeg = { module = "io.github.junkfood02.youtubedl-android:ffmpeg", version.ref = "youtubedl" }
 junit = { module = "junit:junit", version.ref = "junit" }
+mlkit-subject-segmentation = { module = "com.google.android.gms:play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
+mlkit-selfie-segmentation = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkitSelfieSegmentation" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
