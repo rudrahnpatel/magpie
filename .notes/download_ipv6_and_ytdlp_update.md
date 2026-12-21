@@ -47,7 +47,11 @@ Measured in the app afterwards (step timings from the job logs):
 
 - Instagram reel: share → clip selector **13.9 s** (yt-dlp 11.6 s, of which ~6.7 s is Python
   start-up before the first line, resolve 9.7 s incl. that, download 1.9 s; waveform 1.1 s).
-- YouTube Short: **~10.7 s** (resolve 8.1 s, download 0.9 s, waveform 1.5 s).
+- YouTube Short: **~10.7 s** (resolve 8.1 s, download 0.9 s, waveform 1.5 s) into an app that
+  was already running.
+- Open: the first YouTube share right after an install (cold app) printed nothing from yt-dlp
+  for 58 s before it was cancelled by a second share; not reproduced or explained yet. The
+  90 s watchdog would have stopped it.
 
 ## How
 
@@ -64,11 +68,13 @@ Measured in the app afterwards (step timings from the job logs):
   then the process.
 - `YtDlp.fileLock` (a Mutex) is held by downloads and updates: the library's updater deletes the
   yt-dlp folder and copies the new file in, so a download must never start in between.
-- Update: `updateYoutubeDL(STABLE)` under `withTimeoutOrNull(45 s)` + `runInterruptible`. If it
-  times out or throws, a fallback downloads the `yt-dlp` asset from the GitHub API with
-  `HttpURLConnection` (10 s connect / 20 s read timeouts), writes a temp file and renames it
-  over `no_backup/youtubedl-android/yt-dlp/yt-dlp`. The library updater uses plain Java
-  networking, so it **cannot** take `-4`; GitHub has no IPv6, so it is not affected here.
+- Update: our own downloader only: GitHub API → `yt-dlp` asset with `HttpURLConnection`
+  (10 s connect / 20 s read timeouts), temp file, rename over
+  `no_backup/youtubedl-android/yt-dlp/yt-dlp`. The library's `updateYoutubeDL` was used first at
+  one point, but a review found it reads the API with `ObjectMapper.readTree(URL)` (no socket
+  timeout): a blocking read that `withTimeoutOrNull` + `runInterruptible` cannot break, held
+  under the download lock. Every attempt is recorded in a `finally`; a failure retries after an
+  hour instead of before every download.
 - Worst case on a dead network: 20 s socket timeout × (1 + 2 extractor retries) ≈ 1 min before
   yt-dlp gives up, and the 90 s silence watchdog caps anything else.
 - `JobLog` keeps up to 5000 lines in memory; the panel re-reads it at most every 250 ms

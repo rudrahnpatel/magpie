@@ -51,14 +51,19 @@ flowchart LR
 - **Proxy** (`media/Proxy.kt`): 10 s chunks so the part under the selection is ready in a few
   seconds; any clip ≤10 s spans at most two chunks, read through the concat demuxer. Long videos
   (>2 min) only get the chunks the selection touches. ffmpeg runs under `nice -n 10`.
-- **Size model** (`AnimatedSticker.Model`): bytes per frame at 9 grid points, measured once per
-  range + crop; other details/qualities are interpolated, and size ≈ bytes/frame × frames ×
+- **Size model** (`AnimatedSticker.Model`): bytes per frame at 9 grid points (detail 512/384/192
+  × q 75/45/5), measured once per range + crop on three 0.4 s pieces at 12 fps; other details/qualities are interpolated, and size ≈ bytes/frame × frames ×
   1.05 × correction. Bytes per frame barely depend on fps, so one model serves all five stops.
   After each real encode the model learns `correction = real / predicted`.
 - **Picking a rung** for an fps: the first in a picture-first ladder (detail 512/448 at q≥40
-  before anything at q<30; never below q25 or detail 320) predicted ≤480 KB. If the real file
-  is still over 500 KB: step down, at most twice. If nothing fits: "shorten the clip or pick a
-  lower fps", and the hint "lower fps or a shorter clip = sharper" whenever q<30.
+  before anything at q<30) predicted ≤480 KB. Below q25 / detail 320 are "soft" rungs (down to
+  detail 192, q5) used only when nothing else fits. **It never refuses on a prediction**: if
+  nothing is predicted to fit, the softest rung is tried for real; if the real file is over
+  500 KB it steps down. A soft picture gets a neutral note ("Soft picture at 25 fps; a lower fps
+  is sharper"). Only if even the softest picture can't fit does that stop fail, and Save then
+  uses the next lower fps and says so. (An earlier version refused below q25 / detail 320 and
+  showed a red "can't fit" for a 5 s 1:1 clip at 25 fps; the user rightly expected it to
+  compress instead.)
 - **Auto** (Smooth end, the default): the highest fps whose rung has q≥40 and detail≥384, else
   the highest fps that fits at all.
 - **Variants** (`MainViewModel.scheduleAnim`): after the range/crop settles, encode every stop,
@@ -77,7 +82,34 @@ flowchart LR
 - Validators (`core/src/validate.rs`): 512×512 canvas, animation flag, ≤500 KB, ≥2 frames, every
   frame ≥8 ms, total ≤10 000 ms, first frame at 0,0 covering 512×512.
 
-MEASUREMENTS_PLACEHOLDER
+## Measurements (phone, bundled ffmpeg, 1080×1920 HEVC 30 fps test video)
+
+CLI runs on the phone (`run-as`, the app's libffmpeg.so), screen on:
+
+| Step | Time |
+|---|---|
+| proxy of a whole 60 s video (x264 superfast crf18 g5, 512×910, + thumbnails) | 16.7 s (≈ 35 s for 2 min), 29 MB |
+| proxy of a 20 s window | 5.9 s |
+| decode 8 s of the original HEVC (seek + decode only) | 1.6 s |
+| decode 8 s of the proxy | 0.4 s |
+| full encode 8 s × 15 fps (120 frames) at 512, compression level 3 / 4 | 4.8 s / 5.0 s |
+| same, level 6 | >3 min CPU, killed (saved ~2 % in an earlier 120-frame test) |
+| one probe (1.2 s, 18 frames at 512) | 0.8–1.0 s |
+
+In the app (local 120 s video, screen on): share → editor 2.2 s (copy 0.3 s, waveform 1.4 s);
+size model (9 grid points, 3 parallel runs) 1.9–2.4 s. With the screen off (doze) the same
+waveform took 14 s and one 10 s proxy chunk used 30 s of CPU without finishing, so timings
+only mean something with the phone awake.
+
+The first size model sampled one second from the middle of the clip and predicted 444 KB for
+a file that came out 858 KB (12 fps, detail 384, q40, ~8 s busy clip): one quiet second is not
+the clip. It now samples three 0.4 s pieces spread over the clip at 12 fps. Busy clips are
+expensive at full size: this reel needs about 9.5 KB per frame at detail 320 / q25, so an 8 s
+clip only fits at low fps or with the soft rungs (detail 256–192, q ≤ 20).
+
+Not measured yet (installs are scheduled by the coordinator): proxy coverage time for the
+selection in the app, time until all five stops are ready, slider-swap latency on the device,
+and the new three-piece model's accuracy.
 
 ## Why
 
