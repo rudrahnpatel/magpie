@@ -12,6 +12,17 @@ val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+// Release signing: key.properties (gitignored) points at the keystore kept outside the repo.
+// Without it, release builds come out unsigned (and can't update an installed release).
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val hasReleaseKey = keyProps.getProperty("storeFile")?.let { file(it).exists() } == true
+
+// The GitHub repo ("owner/name") whose Releases carry the APKs. Empty = updater off.
+val updateRepo: String = (findProperty("share2stik.updateRepo") as String? ?: "").trim()
+
 val sdkDir: String = localProps.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: ""
 val ndkVersionUsed = "29.0.14206865"
 
@@ -32,12 +43,27 @@ android {
         val authority = "$applicationId.stickercontentprovider"
         manifestPlaceholders["stickerAuthority"] = authority
         buildConfigField("String", "STICKER_AUTHORITY", "\"$authority\"")
+        buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
+            // R8 stays off: youtubedl-android (Jackson reflection), the JNI core and the WhatsApp
+            // provider would all need keep rules, and the APK is ~all native payload anyway.
             isMinifyEnabled = false
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
         }
     }
 

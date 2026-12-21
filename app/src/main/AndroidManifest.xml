@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app update: hand the downloaded release APK to the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Needed to check whether a pack is already in WhatsApp (package visibility, API 30+). -->
     <queries>
@@ -50,7 +52,7 @@
             android:exported="true"
             android:readPermission="com.whatsapp.sticker.READ" />
 
-        <!-- "Share as audio": hands single .opus clips to other apps. -->
+        <!-- "Share as audio": hands single .opus clips to other apps; also the update APK to the installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

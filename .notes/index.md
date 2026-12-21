@@ -1,1 +1,2 @@
 - [share2stik_architecture.md](share2stik_architecture.md) — Rust core + Kotlin shell, share → download → trim → encode → pack → WhatsApp flow, Quick add variants, 10 s clip limit
+- [release_and_updater.md](release_and_updater.md) — release signing (key outside the repo), tool/release_android.sh, in-app self-update from GitHub Releases
