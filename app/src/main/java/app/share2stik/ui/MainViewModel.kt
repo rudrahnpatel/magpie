@@ -13,13 +13,17 @@ import app.share2stik.media.Downloader
 import app.share2stik.media.LocalImport
 import app.share2stik.media.SourceMedia
 import app.share2stik.media.StickerImage
+import app.share2stik.media.JobLog
 import app.share2stik.media.Tools
+import app.share2stik.media.YtDlp
+import app.share2stik.Prefs
 import app.share2stik.wa.StickerContentProvider
 import app.share2stik.wa.WhatsApp
-import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,9 +36,23 @@ import java.util.UUID
 sealed interface Editor {
     data object Closed : Editor
 
-    data class Preparing(val stage: String, val progress: Float?, val canCancel: Boolean) : Editor
+    /** [progress] null = unknown (no endless animation: the UI shows elapsed time instead). */
+    data class Preparing(
+        val stage: String,
+        val progress: Float?,
+        val canCancel: Boolean,
+        val detail: String? = null,
+        val since: Long = android.os.SystemClock.elapsedRealtime(),
+    ) : Editor
 
-    data class Failed(val message: String, val retry: (() -> Unit)?, val suggestUpdate: Boolean) : Editor
+    data class Failed(
+        val message: String,
+        val retry: (() -> Unit)?,
+        val suggestUpdate: Boolean,
+        val networkHint: Boolean = false,
+        /** yt-dlp/ffmpeg stderr tail, shown in debug mode. */
+        val raw: String? = null,
+    ) : Editor
 
     data class Ready(
         val media: SourceMedia,
@@ -70,13 +88,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
 
+    /** The current job's log (debug panel). */
+    private val _log = MutableStateFlow<JobLog?>(null)
+    val log: StateFlow<JobLog?> = _log
+
+    private val _ytDlpVersion = MutableStateFlow(Prefs.ytDlpVersion)
+    val ytDlpVersion: StateFlow<String?> = _ytDlpVersion
+    private val _updating = MutableStateFlow(false)
+    val updating: StateFlow<Boolean> = _updating
+
     private var job: Job? = null
-    private var processId: String? = null
     private var previewJob: Job? = null
+    private var updateJob: Job? = null
 
     init {
         refresh()
         cleanOldJobs()
+        // Keep yt-dlp fresh: on first launch and then at most once a day, in the background.
+        if (YtDlp.updateDue()) updateYtDlp(quiet = true)
+        else if (Prefs.ytDlpVersion == null) viewModelScope.launch { _ytDlpVersion.value = runCatching { YtDlp.readVersion(ctx) }.getOrNull() }
     }
 
     fun consumeMessage() {
@@ -124,65 +154,88 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _editor.value = Editor.Failed("No video link found in what was shared.", null, false)
             return
         }
-        start { jobDir -> download(link.url, jobDir) }
+        start(link.url) { jobDir, log -> download(link.url, link.platform, jobDir, log) }
     }
 
     fun openLocal(uri: Uri) {
-        start { jobDir ->
+        start(uri.lastPathSegment ?: "local video") { jobDir, log ->
             _editor.value = Editor.Preparing("Copying video…", null, false)
-            LocalImport.copy(ctx, uri, jobDir)
+            log.step("copy") { LocalImport.copy(ctx, uri, jobDir) }
         }
     }
 
-    private suspend fun download(url: String, jobDir: File): SourceMedia {
-        _editor.value = Editor.Preparing("Starting yt-dlp…", null, true)
-        val id = UUID.randomUUID().toString()
-        processId = id
-        try {
-            return Downloader.download(ctx, url, jobDir, id) { p, _ ->
-                _editor.value = Editor.Preparing(
-                    if (p >= 99.9f) "Merging audio and video…" else "Downloading (≤720p)…",
-                    if (p in 0f..100f) p / 100f else null,
-                    true,
-                )
+    private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog): SourceMedia {
+        // A fresh install ships an old yt-dlp; Instagram/YouTube break those. Update before the first download.
+        if (YtDlp.neverUpdated()) {
+            _editor.value = Editor.Preparing("Updating yt-dlp…", null, true, "First run: fetching the latest yt-dlp")
+            updateJob?.join()
+            if (YtDlp.neverUpdated()) {
+                runCatching { log.step("update yt-dlp") { YtDlp.update(ctx, log) } }
+                    .onFailure { log.add("update!", "update failed, using the current yt-dlp: ${it.message}") }
+                _ytDlpVersion.value = Prefs.ytDlpVersion
             }
-        } finally {
-            processId = null
+        }
+        _editor.value = Editor.Preparing("Starting yt-dlp…", null, true)
+        return YtDlp.fileLock.withLock {
+            log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
+            log.step("yt-dlp total") {
+                Downloader.download(ctx, url, platform, jobDir, log) { p ->
+                    val stage = when {
+                        p.detail.startsWith("Merging") -> "Merging audio and video…"
+                        p.fraction != null -> "Downloading (≤720p)…"
+                        else -> "Finding the video…"
+                    }
+                    val cur = _editor.value
+                    val since = (cur as? Editor.Preparing)?.takeIf { it.stage == stage }?.since ?: android.os.SystemClock.elapsedRealtime()
+                    _editor.value = Editor.Preparing(stage, p.fraction, true, p.detail, since)
+                }
+            }
         }
     }
 
-    private fun start(fetch: suspend (File) -> SourceMedia) {
+    private fun start(what: String, fetch: suspend (File, JobLog) -> SourceMedia) {
         cancelJob()
         val jobDir = File(Paths.jobsDir(ctx), "job_" + System.currentTimeMillis())
-        val retry = { start(fetch) }
+        val retry = { start(what, fetch) }
+        val log = JobLog(what)
+        _log.value = log
+        log.add("job", "new job: $what")
         job = viewModelScope.launch {
             try {
                 _editor.value = Editor.Preparing("Getting ready…", null, true)
-                Tools.ensureInit(ctx)
-                val media = fetch(jobDir)
+                log.step("init") { Tools.ensureInit(ctx) }
+                val media = fetch(jobDir, log)
                 _editor.value = Editor.Preparing("Reading the sound…", null, false)
                 val pcm = File(jobDir, "wave.pcm")
-                Audio.extractPcm(ctx, media.video, pcm)
-                val probe = withContext(Dispatchers.IO) { StickerImage.durationS(media.video) }
-                val buckets = (((probe ?: 60.0) * 20).toInt()).coerceIn(200, 6000)
-                val wf = withContext(Dispatchers.IO) { Core.waveform(pcm.absolutePath, Audio.PCM_RATE, buckets) }
+                val (wf, probe) = log.step("waveform") {
+                    Audio.extractPcm(ctx, media.video, pcm, log)
+                    val probe = withContext(Dispatchers.IO) { StickerImage.durationS(media.video) }
+                    val buckets = (((probe ?: 60.0) * 20).toInt()).coerceIn(200, 6000)
+                    withContext(Dispatchers.IO) { Core.waveform(pcm.absolutePath, Audio.PCM_RATE, buckets) } to probe
+                }
                 pcm.delete()
                 val duration = probe?.takeIf { it > 0 } ?: wf.durationS
                 if (duration < 0.2) throw DownloadException("This video has no usable sound.")
                 val range = Core.defaultClip(duration, wf.peaks)
+                log.add("job", "ready: ${"%.1f".format(duration)} s video · ${log.timingSummary()}")
+                withContext(Dispatchers.IO) { log.save(ctx) }
                 _editor.value = Editor.Ready(media, duration, wf.peaks, range, range.start, null)
                 updatePreview(range.start)
             } catch (e: CancellationException) {
+                log.add("job", "cancelled")
+                withContext(NonCancellable) { log.save(ctx) }
                 throw e
-            } catch (e: YoutubeDL.CanceledException) {
-                jobDir.deleteRecursively()
-                _editor.value = Editor.Closed
             } catch (e: DownloadException) {
                 jobDir.deleteRecursively()
-                _editor.value = Editor.Failed(e.message ?: "Download failed", retry, e.message?.contains("yt-dlp") == true)
+                log.add("error", e.message ?: "Download failed")
+                e.raw?.let { log.add("error", "stderr tail:\n$it") }
+                log.save(ctx)
+                _editor.value = Editor.Failed(e.message ?: "Download failed", retry, e.suggestUpdate, e.networkHint, e.raw)
             } catch (e: Exception) {
                 jobDir.deleteRecursively()
-                _editor.value = Editor.Failed(e.message ?: e.javaClass.simpleName, retry, false)
+                log.add("error", "${e.javaClass.simpleName}: ${e.message}")
+                log.save(ctx)
+                _editor.value = Editor.Failed(e.message ?: e.javaClass.simpleName, retry, false, raw = e.stackTraceToString().take(2000))
             }
         }
     }
@@ -195,18 +248,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun cancelJob() {
-        processId?.let { Downloader.cancel(it) }
-        processId = null
         job?.cancel()
         job = null
     }
 
-    fun updateYtDlp(then: (() -> Unit)? = null) {
-        viewModelScope.launch {
-            say("Updating yt-dlp…")
-            val msg = runCatching { Tools.updateYtDlp(ctx) }.getOrElse { "Update failed: ${it.message}" }
-            say(msg)
+    /** Manual or scheduled yt-dlp update. [then] runs afterwards (e.g. retry a failed download). */
+    fun updateYtDlp(quiet: Boolean = false, then: (() -> Unit)? = null) {
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            _updating.value = true
+            val log = JobLog("yt-dlp update")
+            if (!quiet) { say("Updating yt-dlp…"); _log.value = log }
+            val msg = runCatching { YtDlp.update(ctx, log) }.getOrElse {
+                log.add("update!", "failed: ${it.message}")
+                "yt-dlp update failed: ${it.message}"
+            }
+            log.save(ctx)
+            _ytDlpVersion.value = Prefs.ytDlpVersion
+            _updating.value = false
+            if (!quiet) say(msg)
             then?.invoke()
+        }
+    }
+
+    /** Deletes downloads, work files, shared copies and yt-dlp's cache. Returns freed bytes. */
+    fun clearCache() {
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                val dirs = listOf(Paths.jobsDir(ctx), Paths.sharedDir(ctx), File(ctx.cacheDir, "yt-dlp-cache"))
+                val active = (_editor.value as? Editor.Ready)?.media?.jobDir
+                var n = 0L
+                for (d in dirs) d.listFiles()?.filter { it != active }?.forEach { f ->
+                    n += f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+                    f.deleteRecursively()
+                }
+                n
+            }
+            say("Cleared ${freed / 1024} KB")
         }
     }
 
@@ -252,24 +330,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _editor.value as? Editor.Ready ?: return
         if (s.saving) return
         _editor.value = s.copy(saving = true)
+        val log = _log.value ?: JobLog(s.media.title ?: "sticker").also { _log.value = it }
+        log.add("job", "make sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s")
         viewModelScope.launch {
             try {
                 val work = s.media.jobDir
                 val sound = File(work, "sound.opus")
-                Audio.encodeOpus(ctx, s.media.video, s.range.start, s.range.length, sound)
-                withContext(Dispatchers.IO) { Core.checkSound(sound.absolutePath) }
+                log.step("encode") { Audio.encodeOpus(ctx, s.media.video, s.range.start, s.range.length, sound, log) }
+                val info = withContext(Dispatchers.IO) { Core.checkSound(sound.absolutePath) }
+                log.add("check", "sound ok: $info")
                 // Keep a copy for "Share as audio" (the store moves the original into the pack).
                 val shareCopy = File(Paths.sharedDir(ctx), safeName(s.media.title) + ".opus")
                 sound.copyTo(shareCopy, overwrite = true)
 
-                val main = withContext(Dispatchers.Default) {
-                    StickerImage.compose(StickerImage.frameAt(s.media.video, s.frameTime))
-                }
                 val image = File(work, "sticker.webp")
                 val tray = File(work, "tray.png")
-                withContext(Dispatchers.IO) {
-                    StickerImage.writeWebp(main, image)
-                    StickerImage.writeTray(main, tray)
+                log.step("webp") {
+                    val main = withContext(Dispatchers.Default) {
+                        StickerImage.compose(StickerImage.frameAt(s.media.video, s.frameTime))
+                    }
+                    withContext(Dispatchers.IO) {
+                        StickerImage.writeWebp(main, image)
+                        StickerImage.writeTray(main, tray)
+                    }
+                    log.add("check", "sticker.webp ${image.length() / 1024} KB, tray ${tray.length() / 1024} KB")
                 }
 
                 val pack = packId ?: withContext(Dispatchers.IO) { Core.createPack(root, newPackName?.takeIf { it.isNotBlank() }).identifier }
@@ -291,6 +375,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val status = withContext(Dispatchers.IO) { Core.status(root, pack) }
                 withContext(Dispatchers.IO) { work.deleteRecursively() }
+                log.add("job", "saved to pack ${result.pack.name}: ${result.pack.stickers.size} stickers · ${log.timingSummary()}")
+                log.save(ctx)
                 notifyWhatsApp()
                 refresh()
                 result.warnings.firstOrNull()?.let { say(it) }
@@ -299,6 +385,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false) else cur }
+                log.add("error", "${e.javaClass.simpleName}: ${e.message}")
+                log.save(ctx)
                 say("Couldn't make the sticker: ${e.message}")
             }
         }
@@ -355,6 +443,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (t ?: "sound").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().take(40).ifBlank { "sound" }
 
     override fun onCleared() {
-        processId?.let { Downloader.cancel(it) }
+        job?.cancel()
     }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -30,32 +32,20 @@ object Tools {
         }
     }
 
-    /** Updates yt-dlp to the latest stable release (Instagram/YouTube break old versions). */
-    suspend fun updateYtDlp(ctx: Context): String = withContext(Dispatchers.IO) {
-        ensureInit(ctx)
-        val status = YoutubeDL.getInstance().updateYoutubeDL(ctx.applicationContext, YoutubeDL.UpdateChannel.STABLE)
-        val v = YoutubeDL.getInstance().versionName(ctx.applicationContext) ?: "?"
-        when (status) {
-            YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "yt-dlp is up to date ($v)"
-            else -> "yt-dlp updated to $v"
-        }
-    }
-
-    fun ytDlpVersion(ctx: Context): String? = runCatching { YoutubeDL.getInstance().versionName(ctx.applicationContext) }.getOrNull()
-
     class FfmpegException(message: String) : Exception(message)
 
     /**
      * Runs the bundled ffmpeg binary directly. The ffmpeg module only unpacks it; it lives in
      * nativeLibraryDir as libffmpeg.so and needs the unpacked libs on LD_LIBRARY_PATH,
-     * mirroring what YoutubeDL.execute sets up.
+     * mirroring what YoutubeDL.execute sets up. The command and every output line go to [log].
      */
-    suspend fun ffmpeg(ctx: Context, args: List<String>, timeoutS: Long = 180): String = withContext(Dispatchers.IO) {
+    suspend fun ffmpeg(ctx: Context, args: List<String>, log: JobLog? = null, timeoutS: Long = 180): String = withContext(Dispatchers.IO) {
         ensureInit(ctx)
         val app = ctx.applicationContext
         val bin = File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         val packages = File(app.noBackupFilesDir, "youtubedl-android/packages")
         val cmd = listOf(bin.absolutePath, "-hide_banner", "-nostdin", "-y") + args
+        log?.add("ffmpeg", "$ ffmpeg " + cmd.drop(1).joinToString(" ") { if (' ' in it || ';' in it || '[' in it) "'$it'" else it })
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
         pb.environment()["LD_LIBRARY_PATH"] =
             listOf("ffmpeg", "python").joinToString(":") { File(packages, "$it/usr/lib").absolutePath }
@@ -63,22 +53,45 @@ object Tools {
         val p = pb.start()
         val out = StringBuilder()
         val reader = Thread {
-            p.inputStream.bufferedReader().useLines { lines -> lines.forEach { synchronized(out) { out.appendLine(it) } } }
+            runCatching {
+                p.inputStream.bufferedReader().use { r ->
+                    val sb = StringBuilder()
+                    fun flush() {
+                        if (sb.isNotBlank()) {
+                            val l = sb.toString()
+                            synchronized(out) { out.appendLine(l) }
+                            log?.add("ffmpeg", l)
+                        }
+                        sb.setLength(0)
+                    }
+                    while (true) {
+                        val c = r.read()
+                        if (c < 0) break
+                        if (c == '\n'.code || c == '\r'.code) flush() else sb.append(c.toChar())
+                    }
+                    flush()
+                }
+            }
         }.apply { start() }
         try {
-            if (!p.waitFor(timeoutS, TimeUnit.SECONDS)) {
-                p.destroy()
-                throw FfmpegException("ffmpeg took too long")
+            var waited = 0L
+            while (!p.waitFor(250, TimeUnit.MILLISECONDS)) {
+                currentCoroutineContext().ensureActive()
+                waited += 250
+                if (waited > timeoutS * 1000) {
+                    p.destroyForcibly()
+                    throw FfmpegException("ffmpeg took too long")
+                }
             }
-        } catch (e: InterruptedException) {
-            p.destroy()
-            throw e
+        } finally {
+            if (p.isAlive) p.destroyForcibly()
         }
         reader.join(2000)
-        val log = synchronized(out) { out.toString() }
+        val text = synchronized(out) { out.toString() }
+        log?.add("ffmpeg", "exit code ${p.exitValue()}")
         if (p.exitValue() != 0) {
-            throw FfmpegException("ffmpeg failed: " + log.lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | "))
+            throw FfmpegException("ffmpeg failed: " + text.lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | "))
         }
-        log
+        text
     }
 }

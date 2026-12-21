@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
@@ -67,14 +68,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.share2stik.core.Core
-import app.share2stik.media.Tools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel) {
+fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit) {
     val packs by vm.packs.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
@@ -96,11 +96,11 @@ fun LibraryScreen(vm: MainViewModel) {
                 title = { Text("share2stik") },
                 actions = {
                     IconButton(onClick = pick) { Icon(Icons.Outlined.VideoLibrary, "Pick a video") }
+                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("New pack") }, onClick = { menu = false; vm.createPack(null) })
-                            DropdownMenuItem(text = { Text("Update yt-dlp") }, onClick = { menu = false; vm.updateYtDlp() })
                             DropdownMenuItem(text = { Text("About") }, onClick = { menu = false; about = true })
                         }
                     }
@@ -150,7 +150,7 @@ fun LibraryScreen(vm: MainViewModel) {
                 Text(
                     "Makes WhatsApp sound stickers from shared videos.\n\n" +
                         "Sticker sounds need WhatsApp 2.26.48.10 or newer.\n" +
-                        "yt-dlp: ${Tools.ytDlpVersion(vm.getApplication()) ?: "not started yet"}"
+                        "yt-dlp: ${vm.ytDlpVersion.value ?: "not read yet"}"
                 )
             },
             confirmButton = { TextButton(onClick = { about = false }) { Text("OK") } },

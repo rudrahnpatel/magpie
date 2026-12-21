@@ -10,6 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
@@ -22,8 +25,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             Share2stikTheme {
                 val editor by vm.editor.collectAsStateWithLifecycle()
-                BackHandler(enabled = editor !is Editor.Closed) { vm.cancel() }
-                if (editor is Editor.Closed) LibraryScreen(vm) else EditorScreen(vm, editor)
+                var settings by rememberSaveable { mutableStateOf(false) }
+                BackHandler(enabled = settings) { settings = false }
+                BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
+                when {
+                    settings -> SettingsScreen(vm, onBack = { settings = false })
+                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true })
+                    else -> EditorScreen(vm, editor, onSettings = { settings = true })
+                }
             }
         }
     }

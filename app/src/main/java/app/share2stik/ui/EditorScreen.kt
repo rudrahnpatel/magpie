@@ -57,6 +57,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import android.os.SystemClock
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.produceState
+import app.share2stik.Prefs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
@@ -79,7 +84,7 @@ const val FAVOURITE_HINT = "In WhatsApp, long-press the sticker → Add to favou
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(vm: MainViewModel, editor: Editor) {
+fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
     val message by vm.message.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
     LaunchedEffect(message) { message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
@@ -102,7 +107,7 @@ fun EditorScreen(vm: MainViewModel, editor: Editor) {
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (editor) {
                 is Editor.Preparing -> Preparing(editor, vm)
-                is Editor.Failed -> Failed(editor, vm)
+                is Editor.Failed -> Failed(editor, vm, onSettings)
                 is Editor.Ready -> ReadyEditor(editor, vm)
                 is Editor.Saved -> SavedView(editor, vm)
                 Editor.Closed -> {}
@@ -113,38 +118,78 @@ fun EditorScreen(vm: MainViewModel, editor: Editor) {
 
 @Composable
 private fun Preparing(s: Editor.Preparing, vm: MainViewModel) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text(s.stage, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(16.dp))
-        if (s.progress != null) {
-            LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
-            Text(
-                "${(s.progress * 100).toInt()}%",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        } else {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+    val debug by Prefs.debug.collectAsStateWithLifecycle()
+    val log by vm.log.collectAsStateWithLifecycle()
+    // Elapsed seconds, ticking once a second: no endless progress animation (it kept the CPU busy).
+    val elapsed by produceState(0L, s.since) {
+        while (true) {
+            value = (SystemClock.elapsedRealtime() - s.since) / 1000
+            delay(1000)
         }
+    }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = if (debug) Arrangement.Top else Arrangement.Center,
+    ) {
+        if (debug) Spacer(Modifier.height(8.dp))
+        Text(s.stage, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(14.dp))
+        LinearProgressIndicator(
+            progress = { s.progress ?: 0f },
+            modifier = Modifier.fillMaxWidth(),
+            drawStopIndicator = {},
+            gapSize = 0.dp,
+        )
+        Text(
+            buildString {
+                if (s.progress != null && s.detail == null) append("${(s.progress * 100).toInt()}%")
+                s.detail?.let { append(it) }
+                if (isNotEmpty()) append(" · ")
+                append("${elapsed} s")
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
         if (s.canCancel) {
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = { vm.cancel() }) { Text("Cancel") }
+        }
+        if (debug) {
+            log?.let {
+                Spacer(Modifier.height(16.dp))
+                LiveLogPanel(it, Modifier.fillMaxWidth().weight(1f), height = null)
+            }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Failed(s: Editor.Failed, vm: MainViewModel) {
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+private fun Failed(s: Editor.Failed, vm: MainViewModel, onSettings: () -> Unit) {
+    val debug by Prefs.debug.collectAsStateWithLifecycle()
+    val log by vm.log.collectAsStateWithLifecycle()
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = if (debug) Arrangement.Top else Arrangement.Center,
+    ) {
         Text("Couldn't get the video", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(s.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(20.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (s.retry != null) Button(onClick = s.retry) { Text("Try again") }
-            if (s.suggestUpdate) FilledTonalButton(onClick = { vm.updateYtDlp(s.retry) }) { Text("Update yt-dlp") }
+            if (s.suggestUpdate) FilledTonalButton(onClick = { vm.updateYtDlp(then = s.retry) }) { Text("Update yt-dlp") }
+            if (s.networkHint) FilledTonalButton(onClick = onSettings) { Text("Settings") }
             TextButton(onClick = { vm.cancel() }) { Text("Close") }
+        }
+        if (debug) {
+            Spacer(Modifier.height(16.dp))
+            val l = log
+            if (l != null) LiveLogPanel(l, Modifier.fillMaxWidth().weight(1f), height = null)
+            else if (s.raw != null) LogPanel(s.raw.lines(), { s.raw }, "error", Modifier.fillMaxWidth().weight(1f), height = null)
         }
     }
 }
@@ -319,6 +364,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                 Text("Make sticker")
             }
         }
+        DebugPanelIfOn(vm)
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -443,5 +489,15 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { vm.closeEditor() }, modifier = Modifier.align(Alignment.End)) { Text("Done") }
+        DebugPanelIfOn(vm)
     }
+}
+
+/** The live job log under a screen's content, when debug mode is on. */
+@Composable
+private fun DebugPanelIfOn(vm: MainViewModel) {
+    val debug by Prefs.debug.collectAsStateWithLifecycle()
+    val log by vm.log.collectAsStateWithLifecycle()
+    val l = log
+    if (debug && l != null) LiveLogPanel(l, Modifier.fillMaxWidth(), height = 220.dp)
 }
