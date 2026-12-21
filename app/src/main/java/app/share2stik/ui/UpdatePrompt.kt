@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.layout.Row
 import app.share2stik.update.UpdateOffer
 import app.share2stik.update.UpdateState
 import app.share2stik.update.Updater
@@ -43,14 +42,15 @@ fun UpdatePrompt() {
         is UpdateState.Available -> if (s.prompt) {
             UpdateDialog(
                 s.offer,
-                body = { Notes(s.offer) },
-                confirm = { Button(onClick = { Updater.download(ctx, s.offer) }) { Text("Update") } },
-                dismiss = {
-                    Row {
+                body = {
+                    Column {
+                        Notes(s.offer)
+                        // Third choice kept out of the button row so it never overflows on a phone.
                         TextButton(onClick = { Updater.skip(ctx, s.offer) }) { Text("Skip this version") }
-                        TextButton(onClick = Updater::later) { Text("Later") }
                     }
                 },
+                confirm = { Button(onClick = { Updater.download(ctx, s.offer) }) { Text("Update") } },
+                dismiss = { TextButton(onClick = Updater::later) { Text("Later") } },
             )
         }
         is UpdateState.Downloading -> UpdateDialog(
@@ -116,7 +116,7 @@ private fun UpdateDialog(
 
 @Composable
 private fun Notes(offer: UpdateOffer) {
-    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "You have ${Updater.currentVersionLabel()}.",
             style = MaterialTheme.typography.bodySmall,

@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -72,11 +73,16 @@ object Updater {
     fun autoCheck(ctx: Context) {
         if (!enabled || BuildConfig.DEBUG || job?.isActive == true) return
         if (_state.value !is UpdateState.Idle) return
+        // An install that was waiting for "Install unknown apps" when the app was killed: offer
+        // it again now instead of after the throttle.
+        val pending = prefs(ctx).getString("pending_tag", null) != null
         val since = System.currentTimeMillis() - lastCheck(ctx)
-        if (since in 0 until AUTO_EVERY_MS) return
+        if (!pending && since in 0 until AUTO_EVERY_MS) return
         val app = ctx.applicationContext
         job = scope.launch {
             val offer = runCatching { fetchOffer(app) }.getOrNull()
+            // Set again if the permission is still missing next time.
+            prefs(app).edit().remove("pending_tag").apply()
             val skipped = prefs(app).getString("skipped_tag", null)
             if (offer != null && offer.release.tag != skipped) _state.value = UpdateState.Available(offer)
         }
@@ -110,7 +116,7 @@ object Updater {
     fun showPrompt(offer: UpdateOffer) { _state.value = UpdateState.Available(offer) }
 
     fun skip(ctx: Context, offer: UpdateOffer) {
-        prefs(ctx).edit().putString("skipped_tag", offer.release.tag).apply()
+        prefs(ctx).edit().putString("skipped_tag", offer.release.tag).remove("pending_tag").apply()
         _state.value = UpdateState.Idle
     }
 
@@ -128,8 +134,7 @@ object Updater {
         job = scope.launch {
             runCatching { fetchApk(app, offer) }.fold(
                 onSuccess = { file ->
-                    _state.value = UpdateState.Ready(offer, file)
-                    launchInstaller(app, offer, file)
+                    if (_state.value is UpdateState.Downloading) launchInstaller(app, offer, file)
                 },
                 onFailure = { if (isActive) _state.value = UpdateState.Failed("Download failed: ${it.message ?: it.javaClass.simpleName}", offer) },
             )
@@ -152,6 +157,7 @@ object Updater {
 
     private fun launchInstaller(ctx: Context, offer: UpdateOffer, file: File) {
         if (!canInstall(ctx)) {
+            prefs(ctx).edit().putString("pending_tag", offer.release.tag).apply()
             _state.value = UpdateState.Ready(offer, file, needsPermission = true)
             ctx.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
@@ -159,6 +165,7 @@ object Updater {
             )
             return
         }
+        prefs(ctx).edit().remove("pending_tag").apply()
         _state.value = UpdateState.Ready(offer, file)
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
         try {
@@ -215,7 +222,7 @@ object Updater {
         return ReleaseInfo(
             tag = j.optString("tag_name"),
             name = j.optString("name"),
-            notes = j.optString("body"),
+            notes = if (j.isNull("body")) "" else j.optString("body"), // optString gives "null" for JSON null
             htmlUrl = j.optString("html_url"),
             draft = j.optBoolean("draft"),
             prerelease = j.optBoolean("prerelease"),
@@ -234,7 +241,7 @@ object Updater {
         dir.listFiles()?.forEach { if (it != file && it != part) it.delete() }
         // Reuse a finished download (toggling "Install unknown apps" can restart the app).
         if (file.isFile && file.length() == apk.size) {
-            _state.value = UpdateState.Downloading(offer, 1f)
+            _state.update { if (it is UpdateState.Downloading) UpdateState.Downloading(offer, 1f) else it }
             return file
         }
         val conn = open(apk.url)
@@ -257,7 +264,9 @@ object Updater {
                             val pct = (got * 100 / total).toInt()
                             if (pct != lastPct) {
                                 lastPct = pct
-                                _state.value = UpdateState.Downloading(offer, (got.toFloat() / total).coerceIn(0f, 1f))
+                                val p = (got.toFloat() / total).coerceIn(0f, 1f)
+                                // Atomic: never overwrite the state Cancel just set.
+                                _state.update { if (it is UpdateState.Downloading) UpdateState.Downloading(offer, p) else it }
                             }
                         }
                     }

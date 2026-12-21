@@ -3,7 +3,7 @@
 ## What
 
 share2stik updates itself from GitHub Releases: a throttled start-up check (release builds, every
-6 h at most) plus "Check" in Settings → App version, a prompt (Later / Skip this version /
+6 h at most) plus "Check now" in Settings → Check for updates, a prompt (Later / Skip this version /
 Update), an APK download with progress and a hand-off to Android's installer. Release builds are
 signed with a dedicated key, and `tool/release_android.sh` builds and publishes a release. Ported
 from Donut's Flutter updater (`~/repos/timemng`, `.notes/android_github_updater.md`).
@@ -71,3 +71,8 @@ sequenceDiagram
   `NativeCore`, and WhatsApp reaches the provider by name; all would need keep rules, and they
   can't be checked without a device. The APK is ~70 MB of native payload (Python, ffmpeg), so
   shrinking dex would save little.
+- **pending_tag pref**: some phones kill the app when "Install unknown apps" is toggled, losing
+  the in-memory state. The tag waiting for that permission is saved, and the next start-up check
+  ignores the 6 h throttle so the prompt comes back (the finished APK is reused).
+- **"Skip this version" sits under the notes**, not in the button row: three buttons overflow an
+  AlertDialog at ~360 dp.

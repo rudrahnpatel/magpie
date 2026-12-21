@@ -73,8 +73,8 @@ The app updates itself from **GitHub Releases**: on start (release builds, at mo
 asks `api.github.com/repos/<repo>/releases/latest`, skips drafts and pre-releases, and if the tag
 (`v1.2.3` or `v1.2.3+45`) is newer than the installed versionName/versionCode it prompts
 **Later / Skip this version / Update**. Update downloads the `.apk` asset with progress and opens
-Android's installer (asking for "Install unknown apps" the first time). *Settings → App version*
-shows the installed version and has **Check**.
+Android's installer (asking for "Install unknown apps" the first time). *Settings → Check for
+updates* shows the installed version and has **Check now**.
 
 - **Repo setting:** `share2stik.updateRepo=<owner>/<name>` in `gradle.properties` (or
   `-Pshare2stik.updateRepo=...`), baked in as `BuildConfig.UPDATE_REPO`. Empty (the default for

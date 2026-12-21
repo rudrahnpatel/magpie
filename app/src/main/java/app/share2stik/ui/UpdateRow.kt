@@ -33,7 +33,7 @@ fun UpdateSettingsRow() {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("App version", style = MaterialTheme.typography.titleSmall)
+                Text("Check for updates", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "share2stik ${Updater.currentVersionLabel()}" + if (BuildConfig.DEBUG) " · debug build" else "",
                     style = MaterialTheme.typography.bodySmall,
@@ -70,7 +70,7 @@ fun UpdateSettingsRow() {
                     is UpdateState.Available -> FilledTonalButton(onClick = { Updater.showPrompt(s.offer) }) { Text("Update") }
                     is UpdateState.Ready -> FilledTonalButton(onClick = { Updater.install(ctx) }) { Text("Install") }
                     is UpdateState.Downloading -> Unit
-                    else -> FilledTonalButton(onClick = { Updater.checkNow(ctx) }) { Text("Check") }
+                    else -> FilledTonalButton(onClick = { Updater.checkNow(ctx) }) { Text("Check now") }
                 }
             }
         }
