@@ -18,7 +18,7 @@ class CoreException(message: String) : Exception(message)
 
 /** Typed helpers over [NativeCore.call]. Every call is quick; store calls touch disk. */
 object Core {
-    private fun invoke(method: String, args: JSONObject = JSONObject()): Any? {
+    internal fun invoke(method: String, args: JSONObject = JSONObject()): Any? {
         val out = JSONObject(NativeCore.call(method, args.toString()))
         if (!out.optBoolean("ok")) throw CoreException(out.optString("error", "unknown error"))
         return if (out.isNull("data")) null else out.get("data")
@@ -33,11 +33,13 @@ object Core {
         Limits(o.getDouble("max_clip_s"), o.getDouble("min_clip_s"), o.getDouble("default_clip_s"), o.getInt("stickers_min"))
     }
 
-    data class Link(val url: String, val platform: String, val key: String)
+    /** [startS]: the link's own timestamp (YouTube `t=`), where the section picker opens. */
+    data class Link(val url: String, val platform: String, val key: String, val startS: Double? = null)
 
     fun extractLink(text: String): Link? {
         val o = invoke("extract_link", JSONObject().put("text", text)) as? JSONObject ?: return null
-        return Link(o.getString("url"), o.getString("platform"), o.getString("key"))
+        val start = if (o.isNull("start_s")) null else o.optDouble("start_s").takeIf { !it.isNaN() }
+        return Link(o.getString("url"), o.getString("platform"), o.getString("key"), start)
     }
 
     data class Range(val start: Double, val end: Double) {

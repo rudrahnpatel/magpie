@@ -25,12 +25,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             Share2stikTheme {
                 val editor by vm.editor.collectAsStateWithLifecycle()
+                val section by vm.sectionPicker.request.collectAsStateWithLifecycle()
+                val log by vm.log.collectAsStateWithLifecycle()
                 var settings by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = settings) { settings = false }
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
                 when {
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true })
+                    section != null -> SectionPickerScreen(section!!, log, onClose = { vm.cancel() })
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }
             }

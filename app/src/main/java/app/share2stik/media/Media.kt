@@ -10,8 +10,11 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-/** A video ready for clipping: the file plus what we know about it. */
-data class SourceMedia(val video: File, val title: String?, val sourceUrl: String?, val jobDir: File)
+/**
+ * A video ready for clipping: the file plus what we know about it. For a section of a long
+ * video, [section] says where the file sits in the original (see Sections.kt).
+ */
+data class SourceMedia(val video: File, val title: String?, val sourceUrl: String?, val jobDir: File, val section: SectionInfo? = null)
 
 /** [raw] is yt-dlp's stderr tail, shown in debug mode. */
 class DownloadException(message: String, val raw: String? = null, val suggestUpdate: Boolean = false, val networkHint: Boolean = false) : Exception(message)
@@ -19,6 +22,20 @@ class DownloadException(message: String, val raw: String? = null, val suggestUpd
 /** Download progress for the UI: [fraction] null while unknown. */
 data class DlProgress(val fraction: Float?, val detail: String)
 
+/** Extra knobs for the long-video path (Sections.kt). Defaults = today's plain download. */
+data class DlOptions(
+    /** Added before `-o`, e.g. `--match-filter …` or `--download-sections …`. */
+    val extra: List<String> = emptyList(),
+    /** Try `--load-info-json` with this file first (no second extraction); re-resolve if it fails. */
+    val infoJson: File? = null,
+    /** yt-dlp's info JSON goes here (`--print-to-file pre_process:`); a filtered-out video then throws [LongVideoException]. */
+    val probeFile: File? = null,
+    /** Length of a section download in seconds: ffmpeg's `time=` lines become progress. */
+    val sectionS: Double? = null,
+)
+
+/** The video didn't pass the long-video filter: nothing was downloaded, [probe] holds its info JSON. */
+class LongVideoException(val probe: File) : Exception("long video: section picker")
 object Downloader {
     /** ≤720p, preferring H.264 + AAC so every phone can preview it and grab frames. */
     private const val FORMAT = "bv*[height<=720]+ba/b[height<=720]/b"
@@ -33,16 +50,18 @@ object Downloader {
      */
     private const val YT_FAST_CLIENT = "youtube:player_client=android_vr"
 
-    fun args(ctx: Context, url: String, jobDir: File, fastYouTube: Boolean): List<String> = buildList {
+    fun args(ctx: Context, url: String, jobDir: File, fastYouTube: Boolean, opts: DlOptions = DlOptions(), useInfoJson: Boolean = false): List<String> = buildList {
         addAll(YtDlp.networkArgs())
         addAll(listOf("-f", FORMAT, "-S", SORT, "--merge-output-format", "mp4"))
         addAll(listOf("--no-playlist", "--no-mtime", "--no-part", "--write-info-json", "--newline", "--no-color"))
         addAll(listOf("--progress-template", TEMPLATE))
         addAll(listOf("--cache-dir", File(ctx.cacheDir, "yt-dlp-cache").absolutePath))
-        if (fastYouTube) addAll(listOf("--extractor-args", YT_FAST_CLIENT))
+        if (fastYouTube && !useInfoJson) addAll(listOf("--extractor-args", YT_FAST_CLIENT))
         addAll(YtDlp.helperArgs(ctx))
+        opts.probeFile?.let { addAll(listOf("--print-to-file", "pre_process:%()j", it.absolutePath)) }
+        addAll(opts.extra)
         addAll(listOf("-o", File(jobDir, "media.%(ext)s").absolutePath))
-        add(url)
+        if (useInfoJson && opts.infoJson != null) addAll(listOf("--load-info-json", opts.infoJson.absolutePath)) else add(url)
     }
 
     /**
@@ -56,20 +75,36 @@ object Downloader {
         jobDir: File,
         log: JobLog,
         onProgress: (DlProgress) -> Unit,
+        opts: DlOptions = DlOptions(),
     ): SourceMedia = withContext(Dispatchers.IO) {
         jobDir.mkdirs()
         val youtube = platform == "youtube"
-        var result = attempt(ctx, url, jobDir, log, youtube, onProgress)
-        if (result.exit != 0 && youtube && !result.stalled) {
-            log.add("job", "retrying with yt-dlp's default YouTube clients")
-            jobDir.listFiles()?.forEach { it.delete() }
-            result = attempt(ctx, url, jobDir, log, false, onProgress)
+        var result: YtDlp.Result? = null
+        if (opts.infoJson?.isFile == true) {
+            result = attempt(ctx, url, jobDir, log, false, onProgress, opts, useInfoJson = true)
+            if (result.exit != 0 && !result.stalled) {
+                // Stream links expire (YouTube ~6 h) or are tied to one IP: resolve again.
+                log.add("job", "the saved info JSON didn't work: resolving the link again")
+                jobDir.listFiles()?.filter { it.name.startsWith("media.") }?.forEach { it.delete() }
+                result = null
+            }
+        }
+        if (result == null) {
+            result = attempt(ctx, url, jobDir, log, youtube, onProgress, opts)
+            if (result.exit != 0 && youtube && !result.stalled) {
+                log.add("job", "retrying with yt-dlp's default YouTube clients")
+                jobDir.listFiles()?.filter { it.isFile && it != opts.infoJson }?.forEach { it.delete() }
+                result = attempt(ctx, url, jobDir, log, false, onProgress, opts)
+            }
         }
         if (result.exit != 0) throw classify(result)
         val video = jobDir.listFiles()
             ?.filter { it.name.startsWith("media.") && !it.name.endsWith(".json") && it.length() > 0 }
             ?.maxByOrNull { it.length() }
-            ?: throw DownloadException("The download finished but no video file was saved.", result.stderrTail.joinToString("\n"))
+        if (video == null && opts.probeFile?.isFile == true && result.stdoutTail.any { "does not pass filter" in it }) {
+            throw LongVideoException(opts.probeFile)
+        }
+        if (video == null) throw DownloadException("The download finished but no video file was saved.", result.stderrTail.joinToString("\n"))
         log.add("job", "saved ${video.name}, ${video.length() / 1024} KB")
         val title = runCatching {
             JSONObject(File(jobDir, "media.info.json").readText()).optString("title").takeIf { it.isNotBlank() }
@@ -80,12 +115,16 @@ object Downloader {
 
     private suspend fun attempt(
         ctx: Context, url: String, jobDir: File, log: JobLog, fastYouTube: Boolean, onProgress: (DlProgress) -> Unit,
+        opts: DlOptions = DlOptions(), useInfoJson: Boolean = false,
     ): YtDlp.Result {
         var parts = 1
         var part = 0
         val t0 = SystemClock.elapsedRealtime()
         var tResolved = 0L
-        val r = YtDlp.run(ctx, args(ctx, url, jobDir, fastYouTube), log) { line ->
+        val onStderr: (String) -> Unit = opts.sectionS?.let { len ->
+            { line: String -> Sections.ffmpegProgress(line, len)?.let(onProgress) }
+        } ?: {}
+        val r = YtDlp.run(ctx, args(ctx, url, jobDir, fastYouTube, opts, useInfoJson), log, onStderr = onStderr) { line ->
             when {
                 line.startsWith("[info]") && "format(s):" in line -> {
                     tResolved = SystemClock.elapsedRealtime()
@@ -95,6 +134,8 @@ object Downloader {
                 }
                 line.startsWith("[download] Destination:") -> part++
                 line.startsWith("[Merger]") -> onProgress(DlProgress(1f, "Merging audio and video…"))
+                // A section is one ffmpeg run: its time= lines (stderr) carry the progress.
+                line.startsWith(PROGRESS_TAG) && opts.sectionS != null -> {}
                 line.startsWith(PROGRESS_TAG) -> parseProgress(line, part.coerceAtLeast(1), parts)?.let(onProgress)
                 line.startsWith("[") && !line.startsWith("[download]") ->
                     onProgress(DlProgress(null, line.substringAfter("] ").take(80)))

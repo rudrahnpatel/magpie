@@ -22,6 +22,7 @@ import app.share2stik.media.StickerImage
 import app.share2stik.media.JobLog
 import app.share2stik.media.Tools
 import app.share2stik.media.YtDlp
+import app.share2stik.media.Sections
 import app.share2stik.Prefs
 import app.share2stik.wa.StickerContentProvider
 import app.share2stik.wa.WhatsApp
@@ -184,7 +185,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _editor.value = Editor.Failed("No video link found in what was shared.", null, false)
             return
         }
-        start(link.url) { jobDir, log -> download(link.url, link.platform, jobDir, log) }
+        start(link.url) { jobDir, log -> download(link.url, link.platform, jobDir, log, link.startS) }
     }
 
     fun openLocal(uri: Uri) {
@@ -194,7 +195,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog): SourceMedia {
+    /** Long videos (> 2 min) stop after resolving and open this picker (SectionPicker.kt). */
+    val sectionPicker = SectionPickerHost()
+
+    private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog, linkStartS: Double? = null): SourceMedia {
         // A fresh install ships an old yt-dlp; Instagram/YouTube break those. Update before the first download.
         if (YtDlp.neverUpdated()) {
             _editor.value = Editor.Preparing("Updating yt-dlp…", null, true, "First run: fetching the latest yt-dlp")
@@ -205,20 +209,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _ytDlpVersion.value = Prefs.ytDlpVersion
             }
         }
-        _editor.value = Editor.Preparing("Starting yt-dlp…", null, true)
-        return YtDlp.fileLock.withLock {
-            log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
-            log.step("yt-dlp total") {
-                Downloader.download(ctx, url, platform, jobDir, log) { p ->
-                    val stage = when {
-                        p.detail.startsWith("Merging") -> "Merging audio and video…"
-                        p.fraction != null -> "Downloading (≤720p)…"
-                        else -> "Finding the video…"
-                    }
-                    val cur = _editor.value
-                    val since = (cur as? Editor.Preparing)?.takeIf { it.stage == stage }?.since ?: android.os.SystemClock.elapsedRealtime()
-                    _editor.value = Editor.Preparing(stage, p.fraction, true, p.detail, since)
+        _editor.value = Editor.Preparing("Checking video…", null, true)
+        log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
+        // Sections.fetch takes YtDlp.fileLock itself, and not while the section picker waits.
+        return log.step("yt-dlp total") {
+            Sections.fetch(ctx, url, platform, jobDir, log, ask = { probe -> sectionPicker.ask(url, probe, linkStartS) }) { p ->
+                val stage = when {
+                    p.detail.startsWith("Merging") -> "Merging audio and video…"
+                    p.fraction != null -> "Downloading (≤720p)…"
+                    else -> "Checking video…"
                 }
+                val cur = _editor.value
+                val since = (cur as? Editor.Preparing)?.takeIf { it.stage == stage }?.since ?: android.os.SystemClock.elapsedRealtime()
+                _editor.value = Editor.Preparing(stage, p.fraction, true, p.detail, since)
             }
         }
     }
@@ -246,7 +249,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pcm.delete()
                 val duration = probe?.takeIf { it > 0 } ?: wf.durationS
                 if (duration < 0.2) throw DownloadException("This video has no usable sound.")
-                val range = Core.defaultClip(duration, wf.peaks)
+                // A section opens on the part the user marked; anything else on the loudest 5 s.
+                val range = media.section?.let { sec ->
+                    val off = sec.start - sec.dlStart
+                    Core.adjustClip(off, off + (sec.end - sec.start), duration, Core.Handle.START)
+                } ?: Core.defaultClip(duration, wf.peaks)
                 val size = withContext(Dispatchers.IO) { StickerImage.videoSize(media.video) }
                 log.add("job", "ready: ${"%.1f".format(duration)} s video, ${size?.width}x${size?.height} · ${log.timingSummary()}")
                 withContext(Dispatchers.IO) { log.save(ctx) }

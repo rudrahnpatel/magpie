@@ -77,10 +77,11 @@ object YtDlp {
 
     /**
      * Runs yt-dlp with [args]. Every line goes to [log] (tag ytdlp / ytdlp!) and stdout lines
-     * also to [onStdout]. The run is killed when the coroutine is cancelled or when nothing is
-     * printed for [STALL_S] seconds. Callers hold [fileLock].
+     * also to [onStdout], stderr lines to [onStderr] (ffmpeg's progress during section downloads).
+     * The run is killed when the coroutine is cancelled or when nothing is printed for [STALL_S]
+     * seconds. Callers hold [fileLock].
      */
-    suspend fun run(ctx: Context, args: List<String>, log: JobLog, onStdout: (String) -> Unit = {}): Result = withContext(Dispatchers.IO) {
+    suspend fun run(ctx: Context, args: List<String>, log: JobLog, onStderr: (String) -> Unit = {}, onStdout: (String) -> Unit = {}): Result = withContext(Dispatchers.IO) {
         Tools.ensureInit(ctx)
         log.add("ytdlp", "$ " + commandLine(ctx, args))
         val p = processBuilder(ctx, args).start()
@@ -101,6 +102,7 @@ object YtDlp {
                 lastOutput = SystemClock.elapsedRealtime()
                 keep(errTail, l)
                 log.add("ytdlp!", l)
+                onStderr(l)
             }
         }.apply { start() }
         var stalled = false
