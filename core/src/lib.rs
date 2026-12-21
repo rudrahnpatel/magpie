@@ -6,6 +6,7 @@
 
 pub mod clip;
 pub mod links;
+pub mod section;
 pub mod store;
 pub mod validate;
 pub mod waveform;
@@ -43,6 +44,16 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             "sound_max_bytes": validate::SOUND_MAX_BYTES,
         })),
         "extract_link" => to_value(links::extract(&arg::<String>(args, "text")?)),
+        "parse_timestamp" => to_value(links::parse_timestamp(&arg::<String>(args, "text")?)),
+        "probe_info" => to_value(section::probe_file(Path::new(&arg::<String>(args, "path")?))?),
+        "plan_section" => to_value(section::plan(arg(args, "start")?, opt(args, "end")?, opt(args, "duration")?)),
+        "section_limits" => Ok(json!({
+            "long_video_s": section::LONG_VIDEO_S,
+            "pad_s": section::PAD_S,
+            "max_window_s": section::MAX_WINDOW_S,
+            "default_window_s": section::DEFAULT_WINDOW_S,
+            "min_window_s": section::MIN_WINDOW_S,
+        })),
         "adjust_clip" => {
             let handle: clip::Handle = arg(args, "handle")?;
             to_value(clip::adjust(arg(args, "start")?, arg(args, "end")?, arg(args, "duration")?, handle))
@@ -175,6 +186,15 @@ mod tests {
         let r = call("extract_link", json!({"text": "https://youtu.be/dQw4w9WgXcQ?si=1"}));
         assert_eq!(r["ok"], true);
         assert_eq!(r["data"]["platform"], "youtube");
+        assert_eq!(r["data"]["start_s"], Value::Null);
+        let r = call("extract_link", json!({"text": "https://youtu.be/dQw4w9WgXcQ?t=1m5s"}));
+        assert_eq!(r["data"]["start_s"], 65.0);
+        assert_eq!(call("parse_timestamp", json!({"text": "12:03"}))["data"], 723.0);
+        assert_eq!(call("parse_timestamp", json!({"text": "zz"}))["data"], Value::Null);
+        let p = call("plan_section", json!({"start": 723.0, "duration": 1491.0}));
+        assert_eq!(p["data"]["dl_start"], 720.0);
+        assert_eq!(p["data"]["dl_end"], 736.0);
+        assert_eq!(call("probe_info", json!({"path": "/nonexistent/probe.json"}))["ok"], false);
         let r = call("nope", json!({"root": "/tmp/x"}));
         assert_eq!(r["ok"], false);
         let r: Value = serde_json::from_str(&call_json("adjust_clip", "{not json")).unwrap();
