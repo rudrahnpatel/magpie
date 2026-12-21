@@ -77,6 +77,10 @@ object StickerImage {
         return if (ratio >= 1f) inner to even(inner / ratio) else even(inner * ratio) to inner
     }
 
+    /** Largest [ratio] (w/h) box inside [maxW] × [maxH]: the whole video frame, letterboxed. */
+    fun fitInside(maxW: Float, maxH: Float, ratio: Float): Pair<Float, Float> =
+        if (maxW / maxH > ratio) (maxH * ratio) to maxH else maxW to (maxW / ratio)
+
     fun outlineFor(inner: Int) = (inner / 64f).coerceAtLeast(4f)
     fun radiusFor(cw: Int, ch: Int) = minOf(cw, ch) * 0.14f
 
@@ -180,9 +184,17 @@ object StickerImage {
      * libwebp trims fully transparent edges from frames, and WhatsApp wants the first frame to
      * cover the whole sticker.
      */
-    fun writeAnimAssets(ratio: Float, inner: Int, mask: File, overlay: File): Pair<Int, Int> {
-        val (cw, ch) = contentSize(ratio, inner)
-        val outline = outlineFor(inner)
+    /**
+     * Mask (content size, rounded corners), overlay (512 canvas: outline around the content plus
+     * near-invisible corner pixels, so libwebp never trims the first frame below full canvas) and
+     * the blink pixel (alternate frames, so a still video still gives distinct frames).
+     * The content always fills the canvas on its long axis. Returns the content size. Files are
+     * reused when they exist, so name them by content size.
+     */
+    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File): Pair<Int, Int> {
+        val (cw, ch) = contentSize(ratio, SIDE)
+        if (mask.exists() && overlay.exists() && blink.exists()) return cw to ch
+        val outline = outlineFor(SIDE)
         val radius = radiusFor(cw, ch)
         val m = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
         Canvas(m).apply {
@@ -200,6 +212,9 @@ object StickerImage {
             for ((x, y) in listOf(0f to 0f, SIDE - 2f to 0f, 0f to SIDE - 2f, SIDE - 2f to SIDE - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }
         overlay.outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val bl = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
+        Canvas(bl).drawRect(0f, 0f, 2f, 2f, Paint().apply { color = Color.argb(5, 255, 255, 255) })
+        blink.outputStream().use { bl.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return cw to ch
     }
 

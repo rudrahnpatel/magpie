@@ -21,11 +21,57 @@ class PureLogicTest {
 
     @Test
     fun downloadErrorsAreReadable() {
-        assertTrue(Downloader.friendlyError("ERROR: [Instagram] abc: Requested content is not available, rate-limit reached or login required").contains("login"))
-        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Sign in to confirm you're not a bot").contains("login"))
-        assertTrue(Downloader.friendlyError("ERROR: Unsupported URL: https://example.com").contains("isn't a video"))
-        assertTrue(Downloader.friendlyError("ERROR: [youtube] x: Unable to extract nsig").contains("Update yt-dlp"))
-        assertEquals("Download failed: boom", Downloader.friendlyError("WARNING: x\nERROR: boom"))
+        fun msg(e: String) = Downloader.friendlyError(e).message!!
+        // Outdated yt-dlp's Instagram message is a refusal, not a login wall: suggest an update.
+        val rl = Downloader.friendlyError("ERROR: [Instagram] abc: Requested content is not available, rate-limit reached or login required")
+        assertTrue(rl.suggestUpdate)
+        assertFalse(rl.networkHint)
+        assertTrue(msg("ERROR: [youtube] x: Sign in to confirm you're not a bot").contains("login"))
+        assertTrue(msg("ERROR: Unsupported URL: https://example.com").contains("isn't a video"))
+        assertTrue(msg("ERROR: [youtube] x: Unable to extract nsig").contains("Update yt-dlp"))
+        assertEquals("Download failed: boom", msg("WARNING: x\nERROR: boom"))
+        // Network errors never claim a login is needed.
+        val net = Downloader.friendlyError("ERROR: [Instagram] x: Unable to download webpage: <urlopen error timed out>")
+        assertTrue(net.networkHint)
+        assertFalse(net.message!!.contains("login"))
+        assertTrue(Downloader.friendlyError("ERROR: <urlopen error [Errno 101] Network is unreachable>").networkHint)
+    }
+
+    /** The sticker picture always fills the 512 canvas on its long axis, whatever the detail. */
+    @Test
+    fun contentFillsTheCanvas() {
+        val side = app.share2stik.media.StickerImage.SIDE
+        val expect = mapOf(
+            app.share2stik.media.Aspect.SQUARE to (512 to 512),
+            app.share2stik.media.Aspect.WIDE to (512 to 288),
+            app.share2stik.media.Aspect.STANDARD to (512 to 384),
+            app.share2stik.media.Aspect.TALL to (384 to 512),
+        )
+        for ((a, wh) in expect) {
+            assertEquals(a.label, wh, app.share2stik.media.StickerImage.contentSize(a.ratio!!, side))
+        }
+        // Full: a 9:16 video fills the height.
+        assertEquals(288 to 512, app.share2stik.media.StickerImage.contentSize(720f / 1280f, side))
+        // The normal ladder keeps detail 320+ and q25+; only the "soft" tail (the editor warns) goes lower.
+        val l = app.share2stik.media.AnimatedSticker.ladder
+        val soft = app.share2stik.media.AnimatedSticker.SOFT
+        assertTrue(l.take(soft).all { it.detail >= 320 && it.q >= 25 })
+        assertTrue(l.drop(soft).all { it.detail < 320 || it.q < 25 })
+    }
+
+    /** The crop editor shows the whole frame and the crop box maps onto it 1:1. */
+    @Test
+    fun cropPreviewFitsAndMaps() {
+        val si = app.share2stik.media.StickerImage
+        // Portrait 9:16 in a 434 x 300 box: height-bound, nothing cut off.
+        val (pw, ph) = si.fitInside(434f, 300f, 1080f / 1920f)
+        assertEquals(300f, ph, 0.01f); assertEquals(168.75f, pw, 0.01f)
+        // Landscape 16:9 in the same box: width-bound.
+        val (lw, lh) = si.fitInside(434f, 300f, 16f / 9f)
+        assertEquals(434f, lw, 0.01f); assertEquals(244.125f, lh, 0.01f)
+        // Narrow phone: portrait still fits.
+        val (nw, nh) = si.fitInside(300f, 300f, 9f / 16f)
+        assertTrue(nw <= 300f && nh <= 300f)
     }
 
     @Test

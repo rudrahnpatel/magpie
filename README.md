@@ -18,20 +18,22 @@ looping **animated sticker** with the clip's sound (or a still one).
      loops the selection with sound. The selection opens on the loudest 5 seconds and can stretch
      to **10 seconds** (WhatsApp's limit for sticker sounds from sticker apps).
 3. **Animated** (default) or **Still**:
-   - *Animated*: the selected clip as a looping animated WebP. WhatsApp caps animated stickers
-     at 500 KB, so a **Smooth ↔ Sharp** slider picks the frame rate (25, 20, 15, 12 or 10 fps,
-     never lower) and the app finds the best picture that still fits (highest quality first,
-     then a smaller picture on the 512 canvas, then lower quality). At the Smooth end ("Auto")
-     it picks the smoothest frame rate that still gives a decent picture. The live preview and
-     "12 fps · 384 px · q45 · 402 KB" under it are the real encode. Busy, long clips get fewer
-     frames; if even 10 fps can't fit, the app asks you to shorten the clip.
+   - *Animated*: the selected clip as a looping animated WebP. The crop always **fills** the
+     sticker (1:1 is 512×512, 16:9 is 512×288). WhatsApp caps animated stickers at 500 KB, so a
+     **Smooth ↔ Sharp** slider picks the frame rate (25, 20, 15, 12 or 10 fps, never lower) and
+     the app finds the best picture that fits: it lowers the *detail* (renders the crop softer,
+     still full size) and the quality, never the size on screen. "Auto" (the Smooth end) picks
+     the smoothest frame rate that still looks good. All five stops are encoded in the
+     background, so moving the slider swaps instantly (✓ marks the finished ones); until a stop
+     is done its label shows an estimate ("≈ 470 KB est."). If a stop can't fit, the app says to
+     shorten the clip or pick a lower fps; "lower fps or a shorter clip = sharper".
    - *Still*: one frame (slider), 512×512 static WebP ≤100 KB.
 4. **Make sticker** encodes the clip as mono Opus (32 kbps, loudness-normalised) and saves the
    sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
    new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
 5. **Add to WhatsApp** sends the pack to WhatsApp. A pack needs at least 3 stickers:
    - **Quick add** (on by default for a pack with fewer than 3) fills the gap with "filler"
-     copies of the new sound (still: nearby frames; animated: the clip shifted by ±0.3 s), so you can add it right away and then, in
+     copies of the new sound (still: nearby frames; animated: the same clip at slightly lower quality), so you can add it right away and then, in
      WhatsApp, long-press the sticker → *Add to favourites*. Real stickers you add later replace
      the fillers one by one.
    - Or keep adding sounds; until a pack has 3, the button stays off with a note.
@@ -120,8 +122,11 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - YouTube is fetched with yt-dlp's `android_vr` client first: it skips the JavaScript challenge
   that takes ~25 s to solve on a phone. That client often only offers 360p (format 18); if it
   fails, the app retries with yt-dlp's default clients.
-- Animated WebP is not an efficient video format: a busy 5 s clip fits 500 KB only at about
-  10–12 fps and 320–384 px. Shorter clips look much better.
+- Animated WebP is not an efficient video format: a busy 8 s clip only fits 500 KB at low fps
+  or reduced detail. Shorter clips look much better.
+- Sticker encodes read a fast working copy of the video (25 fps, short side 512, built in the
+  background in 10 s pieces, starting at the selection; whole video if ≤2 min). Right after a
+  share the sticker preview can take a few seconds while the piece under the selection is made.
 - The APK is large (about 80 MB for arm64) because it bundles Python, yt-dlp and ffmpeg. The first
   start of a download unpacks them, which takes a few seconds once.
 - Long videos download in full before trimming, so a long YouTube video takes a while.

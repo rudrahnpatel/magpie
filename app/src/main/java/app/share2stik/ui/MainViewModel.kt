@@ -10,6 +10,7 @@ import app.share2stik.core.Core
 import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.Audio
 import app.share2stik.media.Crop
+import app.share2stik.media.Proxy
 import app.share2stik.media.VideoSize
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -34,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -81,17 +83,29 @@ sealed interface Editor {
         val motionStop: Int = 0,
         /** True until the user moves the slider: the encoder then picks the smoothest fps that looks fine. */
         val autoMotion: Boolean = true,
-        val anim: AnimPreview = AnimPreview(),
+        val variants: Variants = Variants(),
         val saving: Boolean = false,
         val savingStage: String? = null,
     ) : Editor
 
-    /** The live animated preview: the real encode of the current selection. */
-    data class AnimPreview(
-        val busy: Boolean = false,
-        val result: AnimatedSticker.Result? = null,
-        /** What [result] was made from; stale when it differs from the editor's current key. */
+    /**
+     * Animated encodes of the current range + crop, one per slider stop, made in the background
+     * (the chosen stop first, then its neighbours). Moving the slider swaps to a finished one.
+     */
+    data class Variants(
+        /** Range + crop these belong to; stale when it differs from the editor's. */
         val key: String? = null,
+        val results: Map<Int, AnimatedSticker.Result> = emptyMap(),
+        /** Stop → why it can't fit. */
+        val failed: Map<Int, String> = emptyMap(),
+        /** Stop → size-model estimate, shown until the real file is ready. */
+        val estimates: Map<Int, String> = emptyMap(),
+        /** Stop → quality the model expects (for the "lower fps = sharper" hint). */
+        val estimateQ: Map<Int, Int> = emptyMap(),
+        /** Stop being encoded right now. */
+        val working: Int? = null,
+        /** "Optimizing video…", "Measuring sizes…" or null. */
+        val stage: String? = null,
         val error: String? = null,
     )
 
@@ -128,6 +142,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val updating: StateFlow<Boolean> = _updating
 
     private var job: Job? = null
+    private var saveJob: Job? = null
+    /** Bumped per job, so late callbacks from an old job are ignored. */
+    @Volatile private var jobSeq = 0
+    /** Folder of the job on screen (any state): Clear cache leaves it alone. */
+    @Volatile private var currentJobDir: File? = null
+    private var proxy: Proxy? = null
+    private val _proxyProgress = MutableStateFlow<StateFlow<Float>>(MutableStateFlow(0f))
+    /** How much of the fast working copy is built (quiet "Optimizing…" indicator). */
+    val proxyProgress: StateFlow<StateFlow<Float>> = _proxyProgress
     private var previewJob: Job? = null
     private var updateJob: Job? = null
 
@@ -195,6 +218,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog): SourceMedia {
+        val seq = jobSeq
         // A fresh install ships an old yt-dlp; Instagram/YouTube break those. Update before the first download.
         if (YtDlp.neverUpdated()) {
             _editor.value = Editor.Preparing("Updating yt-dlp…", null, true, "First run: fetching the latest yt-dlp")
@@ -215,9 +239,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         p.fraction != null -> "Downloading (≤720p)…"
                         else -> "Finding the video…"
                     }
-                    val cur = _editor.value
-                    val since = (cur as? Editor.Preparing)?.takeIf { it.stage == stage }?.since ?: android.os.SystemClock.elapsedRealtime()
-                    _editor.value = Editor.Preparing(stage, p.fraction, true, p.detail, since)
+                    // Called on yt-dlp's reader thread: never bring the screen back after Back/cancel.
+                    if (seq != jobSeq) return@download
+                    _editor.update { cur ->
+                        if (cur !is Editor.Preparing) return@update cur
+                        val since = cur.takeIf { it.stage == stage }?.since ?: android.os.SystemClock.elapsedRealtime()
+                        Editor.Preparing(stage, p.fraction, true, p.detail, since)
+                    }
                 }
             }
         }
@@ -225,7 +253,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun start(what: String, fetch: suspend (File, JobLog) -> SourceMedia) {
         cancelJob()
+        jobSeq++
         val jobDir = File(Paths.jobsDir(ctx), "job_" + System.currentTimeMillis())
+        currentJobDir = jobDir
         val retry = { start(what, fetch) }
         val log = JobLog(what)
         _log.value = log
@@ -254,6 +284,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     media, duration, wf.peaks, range, range.start, null, size,
                     animated = size != null, motionStop = Prefs.motionStop.value, autoMotion = Prefs.motionStop.value == 0,
                 )
+                if (size != null) {
+                    // Fast working copy for sticker encodes, built in the background from the selection outwards.
+                    proxy = Proxy(ctx, media.video, File(jobDir, "proxy"), size, duration, log).also {
+                        it.focus(range.start, range.length)
+                        it.start(viewModelScope)
+                        _proxyProgress.value = it.progress
+                    }
+                }
                 updatePreview(range.start)
                 scheduleAnim()
             } catch (e: CancellationException) {
@@ -278,13 +316,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancel() {
         val state = _editor.value
         cancelJob()
-        if (state is Editor.Ready) state.media.jobDir.deleteRecursively()
+        if (state is Editor.Ready) {
+            // Back while saving: the save job cleans up (and removes a pack it just created).
+            if (state.saving) saveJob?.cancel() else state.media.jobDir.deleteRecursively()
+        }
         _editor.value = Editor.Closed
     }
 
+    /** Stops everything working on the current job: download, proxy, variant encodes. */
     private fun cancelJob() {
+        jobSeq++
         job?.cancel()
         job = null
+        animJob?.cancel()
+        animJob = null
+        proxy?.stop()
+        proxy = null
+        _proxyProgress.value = MutableStateFlow(0f)
     }
 
     /** Manual or scheduled yt-dlp update. [then] runs afterwards (e.g. retry a failed download). */
@@ -311,9 +359,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val freed = withContext(Dispatchers.IO) {
                 val dirs = listOf(Paths.jobsDir(ctx), Paths.sharedDir(ctx), File(ctx.cacheDir, "yt-dlp-cache"))
-                val active = (_editor.value as? Editor.Ready)?.media?.jobDir
+                val keep = setOfNotNull(currentJobDir, (_editor.value as? Editor.Saved)?.soundFile)
                 var n = 0L
-                for (d in dirs) d.listFiles()?.filter { it != active }?.forEach { f ->
+                for (d in dirs) d.listFiles()?.filter { it !in keep }?.forEach { f ->
                     n += f.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
                     f.deleteRecursively()
                 }
@@ -339,6 +387,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val frame = s.frameTime.coerceIn(r.start, r.end)
         _editor.value = s.copy(range = r, frameTime = frame)
         if (frame != s.frameTime || handle != Core.Handle.END) updatePreview(frame)
+        proxy?.focus(r.start, r.length)
         scheduleAnim()
     }
 
@@ -360,14 +409,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAnimated(on: Boolean) {
         val s = _editor.value as? Editor.Ready ?: return
         _editor.value = s.copy(animated = on)
-        scheduleAnim()
+        if (on) scheduleAnim() else animJob?.cancel()
     }
 
+    /** Slider: no ffmpeg here. A finished stop shows at once; the background loop does this stop next. */
     fun setMotion(stop: Int) {
         val s = _editor.value as? Editor.Ready ?: return
         if (stop == s.motionStop && !s.autoMotion) return
         _editor.value = s.copy(motionStop = stop, autoMotion = false)
-        scheduleAnim()
+        _log.value?.add("anim", "slider → ${AnimatedSticker.FPS_STOPS[stop]} fps: " +
+            (s.variants.results[stop]?.let { "ready, ${it.label()}" } ?: s.variants.estimates[stop] ?: "waiting for the size model"))
+        if (s.variants.key == s.animKey() && animJob?.isActive != true) scheduleAnim()
     }
 
     private fun updatePreview(t: Double) {
@@ -380,49 +432,119 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun Editor.Ready.animKey() = "${range.start}|${range.end}|$crop|${if (autoMotion) "auto" else motionStop}"
+    private fun Editor.Ready.animKey() = "${Audio.fmt(range.start)}|${Audio.fmt(range.end)}|$crop"
 
-    private fun Editor.Ready.animJob() = video?.let { AnimatedSticker.Job(media.video, it, range.start, range.length, crop) }
+    private fun Editor.Ready.animJob() = proxy?.let { AnimatedSticker.Job(it, range.start, range.length, crop) }
 
     private var animJob: Job? = null
     private var animSeq = 0
 
-    /** Re-encodes the animated preview ~400 ms after the last change; a newer change cancels it. */
+    private fun setVariants(key: String, f: (Editor.Variants) -> Editor.Variants) =
+        _editor.update { if (it is Editor.Ready && it.variants.key == key) it.copy(variants = f(it.variants)) else it }
+
+    /**
+     * ~600 ms after the range or crop settles: wait for the proxy to cover the clip, measure the
+     * size model, then encode every slider stop, nearest to the chosen stop first, one at a time
+     * at low priority. A range/crop change cancels and starts over; the slider only reorders.
+     */
     private fun scheduleAnim() {
         animJob?.cancel()
         val s0 = _editor.value as? Editor.Ready ?: return
         if (!s0.animated || s0.saving) return
-        if (s0.anim.key == s0.animKey() && s0.anim.result != null) return
-        _editor.update { if (it is Editor.Ready) it.copy(anim = it.anim.copy(busy = true, error = null)) else it }
+        val key = s0.animKey()
+        if (s0.variants.key != key) {
+            s0.variants.results.values.forEach { it.file.delete() }
+            _editor.value = s0.copy(variants = Editor.Variants(key = key, stage = "Waiting…"))
+        }
         animJob = viewModelScope.launch {
-            delay(400)
+            if ((_editor.value as? Editor.Ready)?.variants?.results?.isEmpty() != false) delay(600)
             val s = _editor.value as? Editor.Ready ?: return@launch
-            val key = s.animKey()
+            val job = s.animJob() ?: return@launch
             val log = _log.value
+            val work = File(s.media.jobDir, "anim")
             try {
-                val res = encodeAnimated(s, File(s.media.jobDir, "preview_${++animSeq}.webp"), log)
-                _editor.update { cur ->
-                    if (cur !is Editor.Ready) return@update cur
-                    cur.anim.result?.file?.takeIf { it != res.file }?.delete()
-                    cur.copy(anim = Editor.AnimPreview(false, res, key), motionStop = AnimatedSticker.FPS_STOPS.indexOf(res.fps))
+                if (!job.proxy.covers(job.startS, job.lengthS)) {
+                    setVariants(key) { it.copy(stage = "Optimizing video…") }
+                    val t0 = System.nanoTime()
+                    job.proxy.await(job.startS, job.lengthS)
+                    log?.add("anim", "proxy covers the clip after %.1f s".format(java.util.Locale.ROOT, (System.nanoTime() - t0) / 1e9))
                 }
+                val model = AnimatedSticker.cachedModel(job) ?: run {
+                    setVariants(key) { it.copy(stage = "Measuring sizes…") }
+                    AnimatedSticker.model(ctx, job, work, log)
+                }
+                val estimates = AnimatedSticker.FPS_STOPS.indices.associateWith { model.estimateLabel(AnimatedSticker.FPS_STOPS[it], job.lengthS) }
+                val estimateQ = AnimatedSticker.FPS_STOPS.indices.mapNotNull { i ->
+                    model.pick(AnimatedSticker.FPS_STOPS[i], job.lengthS)?.let { i to AnimatedSticker.ladder[it].q }
+                }.toMap()
+                log?.add("anim", "estimates: " + estimates.values.joinToString(" | "))
+                _editor.update { cur ->
+                    if (cur !is Editor.Ready || cur.variants.key != key) cur
+                    else {
+                        val stop = if (cur.autoMotion) model.autoStop(job.lengthS) else cur.motionStop
+                        cur.copy(motionStop = stop, variants = cur.variants.copy(estimates = estimates, estimateQ = estimateQ, stage = null))
+                    }
+                }
+                while (isActive) {
+                    val cur = _editor.value as? Editor.Ready ?: return@launch
+                    if (cur.variants.key != key || cur.saving) return@launch
+                    val v = cur.variants
+                    val next = AnimatedSticker.FPS_STOPS.indices
+                        .filter { it !in v.results && it !in v.failed }
+                        .minByOrNull { kotlin.math.abs(it - cur.motionStop) * 2 + (if (it > cur.motionStop) 1 else 0) }
+                        ?: break
+                    val fps = AnimatedSticker.FPS_STOPS[next]
+                    setVariants(key) { it.copy(working = next) }
+                    try {
+                        val res = log?.step("animated webp $fps fps") {
+                            AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, log)
+                        } ?: AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, null)
+                        setVariants(key) { it.copy(results = it.results + (next to res), working = null) }
+                    } catch (e: AnimatedSticker.TooBigException) {
+                        log?.add("anim", "$fps fps: ${e.message}")
+                        setVariants(key) { it.copy(failed = it.failed + (next to (e.message ?: "too big")), working = null) }
+                    }
+                }
+                log?.add("anim", "all stops done · ${log.timingSummary()}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log?.add("error", "animated preview: ${e.message}")
-                _editor.update { if (it is Editor.Ready) it.copy(anim = it.anim.copy(busy = false, error = e.message, key = key)) else it }
+                setVariants(key) { it.copy(stage = null, working = null, error = e.message) }
             }
         }
     }
 
-    private suspend fun encodeAnimated(s: Editor.Ready, out: File, log: JobLog?): AnimatedSticker.Result {
+    /** For a stop that can't fit at all: the nearest lower-fps stop that isn't known to fail. */
+    fun fallbackStop(s: Editor.Ready): Int? =
+        (s.motionStop + 1..AnimatedSticker.FPS_STOPS.lastIndex).firstOrNull { it !in s.variants.failed }
+
+    /**
+     * The chosen stop's file, encoding it now if the background loop hasn't got to it yet. If
+     * even the softest picture can't fit at that fps, steps down to lower fps (and says so).
+     */
+    private suspend fun chosenAnimated(s: Editor.Ready, log: JobLog): AnimatedSticker.Result {
+        val fresh = s.variants.key == s.animKey()
         val job = s.animJob() ?: throw IllegalStateException("Can't read the video's size")
         val work = File(s.media.jobDir, "anim")
-        val stop = if (s.autoMotion) AnimatedSticker.autoStop(ctx, job, work, log) else s.motionStop
-        if (s.autoMotion) _editor.update { if (it is Editor.Ready && it.autoMotion) it.copy(motionStop = stop) else it }
-        val fps = AnimatedSticker.FPS_STOPS[stop]
-        return log?.step("animated webp $fps fps") { AnimatedSticker.make(ctx, job, fps, out, work, log) }
-            ?: AnimatedSticker.make(ctx, job, fps, out, work, null)
+        for (stop in s.motionStop..AnimatedSticker.FPS_STOPS.lastIndex) {
+            if (fresh && stop in s.variants.failed) continue
+            s.variants.results[stop]?.takeIf { fresh && it.file.exists() }?.let {
+                log.add("anim", "using the finished encode: ${it.label()}")
+                if (stop != s.motionStop) say("Saved at ${it.fps} fps: ${AnimatedSticker.FPS_STOPS[s.motionStop]} fps can't fit 500 KB")
+                return it
+            }
+            val model = AnimatedSticker.cachedModel(job) ?: AnimatedSticker.model(ctx, job, work, log)
+            val fps = AnimatedSticker.FPS_STOPS[stop]
+            try {
+                val r = log.step("animated webp $fps fps") { AnimatedSticker.make(ctx, job, model, fps, File(work, "final_$fps.webp"), work, log) }
+                if (stop != s.motionStop) say("Saved at $fps fps: ${AnimatedSticker.FPS_STOPS[s.motionStop]} fps can't fit 500 KB")
+                return r
+            } catch (e: AnimatedSticker.TooBigException) {
+                log.add("anim", "${e.message}; trying a lower fps")
+            }
+        }
+        throw AnimatedSticker.TooBigException(AnimatedSticker.FPS_STOPS.last())
     }
 
     // ---------- Saving ----------
@@ -436,7 +558,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val log = _log.value ?: JobLog(s.media.title ?: "sticker").also { _log.value = it }
         log.add("job", "make ${if (s.animated) "animated" else "still"} sticker: ${Audio.fmt(s.range.start)} s + ${Audio.fmt(s.range.length)} s, crop ${s.crop}")
         fun stage(t: String) = _editor.update { if (it is Editor.Ready) it.copy(savingStage = t) else it }
-        viewModelScope.launch {
+        var createdPack: String? = null
+        saveJob = viewModelScope.launch {
             try {
                 val work = s.media.jobDir
                 val sound = File(work, "sound.opus")
@@ -453,12 +576,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var anim: AnimatedSticker.Result? = null
                 if (s.animated) {
                     stage("Encoding animation…")
-                    val ready = s.anim.result?.takeIf { s.anim.key == s.animKey() && it.file.exists() }
-                    anim = if (ready != null) {
-                        log.add("anim", "using the preview encode: ${ready.label()}")
-                        ready
-                    } else encodeAnimated(s, File(work, "anim_final.webp"), log)
+                    anim = chosenAnimated(s, log)
                     anim.file.copyTo(image, overwrite = true)
+                    // Keep the chosen one, drop the other stops' files.
+                    File(work, "anim").listFiles()?.filter { it.name.startsWith("variant_") && it != anim.file }?.forEach { it.delete() }
                     encode = anim.encodeJson()
                     log.add("check", "sticker.webp ${anim.label()} · ${anim.frames} frames · ${anim.durationMs} ms (sound ${info.optLong("duration_ms")} ms)")
                     log.step("tray") {
@@ -483,7 +604,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                 val pack = packId ?: withContext(Dispatchers.IO) {
                     Core.createPack(root, newPackName?.takeIf { it.isNotBlank() }, s.animated).identifier
-                }
+                }.also { createdPack = it }
                 val have = _packs.value.firstOrNull { it.pack.identifier == pack }?.status?.count ?: 0
                 val variants = if (quickAdd && have < 2) {
                     stage("Making Quick-add fillers…")
@@ -508,14 +629,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val status = withContext(Dispatchers.IO) { Core.status(root, pack) }
                 log.add("job", "saved to pack ${result.pack.name}: ${result.pack.stickers.size} stickers · ${log.timingSummary()}")
                 log.save(ctx)
+                createdPack = null // it has a sticker now
                 withContext(Dispatchers.IO) { work.deleteRecursively() }
                 notifyWhatsApp()
                 refresh()
                 result.warnings.firstOrNull()?.let { say(it) }
-                _editor.value = Editor.Saved(pack, result.pack.name, shareCopy, s.media.title, result, status)
+                if (isActive && _editor.value is Editor.Ready) {
+                    _editor.value = Editor.Saved(pack, result.pack.name, shareCopy, s.media.title, result, status)
+                }
             } catch (e: CancellationException) {
+                // Back while saving: don't leave an empty "My sounds N" behind (10-pack limit).
+                withContext(NonCancellable + Dispatchers.IO) {
+                    createdPack?.let { runCatching { Core.deletePack(root, it) } }
+                    log.add("job", "save cancelled" + (createdPack?.let { ", removed the new empty pack" } ?: ""))
+                    log.save(ctx)
+                    s.media.jobDir.deleteRecursively()
+                }
+                refresh()
                 throw e
             } catch (e: Exception) {
+                createdPack?.let { id -> withContext(Dispatchers.IO) { runCatching { Core.deletePack(root, id) } } }
                 _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false, savingStage = null) else cur }
                 log.add("error", "${e.javaClass.simpleName}: ${e.message}")
                 log.save(ctx)
@@ -526,22 +659,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Quick add fillers, each a distinct file. Still: neighbouring frames (±0.5 s, ±1 s…).
-     * Animated: the same clip shifted by ±0.3 s (±0.6 s…), encoded with the settings that fit.
+     * Animated: the same clip and sound re-encoded a few quality steps lower.
      */
     private suspend fun makeVariants(s: Editor.Ready, count: Int, dir: File, anim: AnimatedSticker.Result?, log: JobLog): List<File> {
         val out = mutableListOf<File>()
         val seen = mutableSetOf<Int>()
         if (anim != null) {
+            // Same clip and sound (no lip-sync drift), a couple of quality steps apart.
             val job = s.animJob() ?: return out
-            val latest = (s.duration - s.range.length).coerceAtLeast(0.0)
-            val starts = listOf(0.3, -0.3, 0.6, -0.6, 0.9, -0.9).map { (s.range.start + it).coerceIn(0.0, latest) }
-                .filter { kotlin.math.abs(it - s.range.start) > 0.1 }.distinct()
-            for (st in starts) {
+            for (step in 1..count + 1) {
                 if (out.size >= count) break
                 val f = File(dir, "variant_${out.size}.webp")
-                val ok = AnimatedSticker.remake(ctx, job.copy(startS = st), anim.fps, anim.rung, f, File(dir, "anim"), log)
+                val ok = AnimatedSticker.remake(ctx, job, anim, step, f, File(dir, "anim"), log)
                 val h = if (ok) f.readBytes().contentHashCode() else 0
-                if (ok && seen.add(h)) out += f else f.delete()
+                if (ok && seen.add(h) && h != anim.file.readBytes().contentHashCode()) out += f else f.delete()
             }
             return out
         }
@@ -583,7 +714,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeEditor() {
         val s = _editor.value
+        cancelJob()
         if (s is Editor.Ready) s.media.jobDir.deleteRecursively()
+        currentJobDir = null
         _editor.value = Editor.Closed
     }
 
@@ -611,6 +744,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (t ?: "sound").replace(Regex("[^A-Za-z0-9 _-]"), "").trim().take(40).ifBlank { "sound" }
 
     override fun onCleared() {
-        job?.cancel()
+        cancelJob()
+        saveJob?.cancel()
     }
 }

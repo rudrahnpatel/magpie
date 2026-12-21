@@ -38,14 +38,17 @@ object Tools {
      * Runs the bundled ffmpeg binary directly. The ffmpeg module only unpacks it; it lives in
      * nativeLibraryDir as libffmpeg.so and needs the unpacked libs on LD_LIBRARY_PATH,
      * mirroring what YoutubeDL.execute sets up. The command and every output line go to [log].
+     * [low] runs it niced; [cpuMs] receives its CPU time (sampled, so a lower bound).
      */
-    suspend fun ffmpeg(ctx: Context, args: List<String>, log: JobLog? = null, timeoutS: Long = 180): String = withContext(Dispatchers.IO) {
+    suspend fun ffmpeg(ctx: Context, args: List<String>, log: JobLog? = null, timeoutS: Long = 180, low: Boolean = false, cpuMs: LongArray? = null): String = withContext(Dispatchers.IO) {
         ensureInit(ctx)
         val app = ctx.applicationContext
         val bin = File(app.applicationInfo.nativeLibraryDir, "libffmpeg.so")
         val packages = File(app.noBackupFilesDir, "youtubedl-android/packages")
-        val cmd = listOf(bin.absolutePath, "-hide_banner", "-nostdin", "-y") + args
-        log?.add("ffmpeg", "$ ffmpeg " + cmd.drop(1).joinToString(" ") { if (' ' in it || ';' in it || '[' in it) "'$it'" else it })
+        // Background work (proxy, variants) runs niced so the UI and the player stay smooth.
+        val nice = if (low && File("/system/bin/nice").exists()) listOf("/system/bin/nice", "-n", "10") else emptyList()
+        val cmd = nice + listOf(bin.absolutePath, "-hide_banner", "-nostdin", "-y") + args
+        log?.add("ffmpeg", "$ ffmpeg " + cmd.drop(nice.size + 1).joinToString(" ") { if (' ' in it || ';' in it || '[' in it) "'$it'" else it })
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
         pb.environment()["LD_LIBRARY_PATH"] =
             listOf("ffmpeg", "python").joinToString(":") { File(packages, "$it/usr/lib").absolutePath }
@@ -73,10 +76,21 @@ object Tools {
                 }
             }
         }.apply { start() }
+        val pid = Regex("pid=(\\d+)").find(p.toString())?.groupValues?.get(1)
+        var cpuTicks = 0L
+        fun readCpu() {
+            // utime + stime (fields 14, 15) in clock ticks; the last read before exit is close enough.
+            pid ?: return
+            runCatching {
+                val f = File("/proc/$pid/stat").readText().substringAfterLast(')').trim().split(' ')
+                cpuTicks = f[11].toLong() + f[12].toLong()
+            }
+        }
         try {
             var waited = 0L
             while (!p.waitFor(250, TimeUnit.MILLISECONDS)) {
                 currentCoroutineContext().ensureActive()
+                readCpu()
                 waited += 250
                 if (waited > timeoutS * 1000) {
                     p.destroyForcibly()
@@ -88,7 +102,8 @@ object Tools {
         }
         reader.join(2000)
         val text = synchronized(out) { out.toString() }
-        log?.add("ffmpeg", "exit code ${p.exitValue()}")
+        cpuMs?.set(0, cpuTicks * 10)
+        log?.add("ffmpeg", "exit code ${p.exitValue()}" + if (cpuTicks > 0) " · cpu ≥${cpuTicks * 10} ms" else "")
         if (p.exitValue() != 0) {
             throw FfmpegException("ffmpeg failed: " + text.lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | "))
         }

@@ -11,6 +11,7 @@ import android.widget.ImageView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.SegmentedButton
@@ -25,6 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.Aspect
 import app.share2stik.media.Crop
+import app.share2stik.media.StickerImage
 import app.share2stik.media.VideoSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -78,6 +80,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -298,7 +301,10 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         ) {
             val v = s.video
             val ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f
-            Box(Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 300f / 360f)) {
+            // The whole frame, letterboxed (never filled/cropped), so the crop box maps 1:1 onto it.
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val (fw, fh) = StickerImage.fitInside(maxWidth.value, maxHeight.value, ratio)
+            Box(Modifier.size(fw.dp, fh.dp)) {
                 AndroidView(
                     factory = { c ->
                         PlayerView(c).apply {
@@ -311,6 +317,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
+            }
             }
         }
         // Crop shape
@@ -373,12 +380,19 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                         Modifier.size(116.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val anim = s.anim.result
+                        val v = s.variants
+                        // The chosen stop if it's done, else the nearest finished one while it encodes.
+                        val shown = v.results[s.motionStop] ?: v.results.minByOrNull { kotlin.math.abs(it.key - s.motionStop) }?.value
                         when {
-                            s.animated && anim != null -> AnimatedWebp(anim.file, Modifier.fillMaxSize().padding(4.dp))
-                            s.animated -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(4.dp))
                             s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(4.dp))
                             else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                        if (s.animated && v.results[s.motionStop] == null && v.error == null && s.motionStop !in v.failed) {
+                            CircularProgressIndicator(
+                                Modifier.align(Alignment.BottomEnd).padding(6.dp).size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
                         }
                     }
                     Spacer(Modifier.width(12.dp))
@@ -391,16 +405,35 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                                 valueRange = 0f..(AnimatedSticker.FPS_STOPS.size - 1).toFloat(),
                                 steps = AnimatedSticker.FPS_STOPS.size - 2,
                             )
+                            StopTicks(s.variants, s.motionStop)
+                            val v = s.variants
+                            val done = v.results[s.motionStop]
+                            val failed = v.failed[s.motionStop]
+                            val proxyP by vm.proxyProgress.collectAsState().value.collectAsState()
+                            val fps = AnimatedSticker.FPS_STOPS[s.motionStop]
+                            val fallback = if (failed != null) vm.fallbackStop(s)?.let { AnimatedSticker.FPS_STOPS[it] } else null
                             Text(
                                 when {
-                                    s.anim.busy -> "Encoding ${AnimatedSticker.FPS_STOPS[s.motionStop]} fps…"
-                                    s.anim.error != null -> s.anim.error
-                                    s.anim.result != null -> (if (s.autoMotion) "Auto · " else "") + s.anim.result.label()
-                                    else -> ""
+                                    v.error != null -> v.error
+                                    failed != null -> "$failed: saving uses ${fallback ?: "a lower"} fps"
+                                    done != null -> (if (s.autoMotion) "Auto · " else "") + done.label() + " ✓"
+                                    v.estimates[s.motionStop] != null -> v.estimates.getValue(s.motionStop)
+                                    v.stage == "Optimizing video…" -> "Optimizing video… ${(proxyP * 100).roundToInt()}%"
+                                    else -> v.stage ?: ""
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (s.anim.error != null && !s.anim.busy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                // Only a real failure is red; a soft picture or a fallback fps is just a note.
+                                color = if (v.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
+                            if (failed == null && q != null && q < 30) {
+                                Text(
+                                    if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "Soft picture at $fps fps; a lower fps is sharper"
+                                    else "Soft picture; a shorter clip is sharper",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         } else {
                             Text("Frame at ${clock(s.frameTime)}", style = MaterialTheme.typography.titleSmall)
                             if (s.range.length > 0.05) {
@@ -425,7 +458,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                         Text("Quick add", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "WhatsApp needs 3 stickers per pack. Fill the gap with ${2 - haveInPack} " +
-                                (if (s.animated) "copies of this clip shifted a little" else "copies using nearby frames") +
+                                (if (s.animated) "copies of this clip" else "copies using nearby frames") +
                                 ", so you can add it now. New stickers replace them later.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -661,4 +694,23 @@ private fun DebugPanelIfOn(vm: MainViewModel) {
     val log by vm.log.collectAsStateWithLifecycle()
     val l = log
     if (debug && l != null) LiveLogPanel(l, Modifier.fillMaxWidth(), height = 220.dp)
+}
+
+/** fps under each slider stop; a tick on the ones already encoded (moving there is instant). */
+@Composable
+private fun StopTicks(v: Editor.Variants, selected: Int) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        AnimatedSticker.FPS_STOPS.forEachIndexed { i, fps ->
+            val ready = i in v.results
+            Text(
+                (if (ready) "✓" else if (i in v.failed) "×" else "") + fps,
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                    i == selected -> MaterialTheme.colorScheme.primary
+                    ready -> MaterialTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                },
+            )
+        }
+    }
 }
