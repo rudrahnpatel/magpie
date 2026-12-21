@@ -165,7 +165,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
             YtDlp.fileLock.withLock {
                 log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
                 log.step("yt-dlp total") {
-                    Downloader.download(ctx, link.url, link.platform, dir, log) { p ->
+                    Downloader.download(ctx, link.url, link.platform, dir, log, onProgress = { p ->
                         val stage = when {
                             p.detail.startsWith("Merging") -> "Merging…"
                             p.fraction != null -> "Downloading the sound…"
@@ -173,7 +173,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         // yt-dlp's reader thread: don't bring "Downloading…" back after Cancel.
                         _state.update { if (it?.sound is PhotoSound.Loading) it.copy(sound = PhotoSound.Loading(stage, p.fraction, p.detail)) else it }
-                    }
+                    })
                 }
             }.let { Fetched(it.video, it.title, it.sourceUrl, wholeTake = false) }
         }

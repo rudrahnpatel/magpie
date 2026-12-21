@@ -3,3 +3,4 @@
 - [animated_stickers_and_crop.md](animated_stickers_and_crop.md) — animated WebP stickers with the 500 KB size search (Smooth ↔ Sharp), crop box + aspect chips, pack kinds, video-first editor
 - [release_and_updater.md](release_and_updater.md) — release signing (key outside the repo), tool/release_android.sh, in-app self-update from GitHub Releases
 - [photo_plus_sound.md](photo_plus_sound.md) — v1.2: photo (share/picker) + sound from link, file or voice take → still sticker with sound in a still pack
+- [long_video_sections.md](long_video_sections.md) — videos over 2 min: resolve first, section picker with a native stream preview, download only the marked part (`--download-sections`), host timings

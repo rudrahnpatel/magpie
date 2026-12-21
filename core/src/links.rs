@@ -15,13 +15,16 @@ pub enum Platform {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SharedLink {
-    /// Canonical URL to hand to yt-dlp.
+    /// Canonical URL to hand to yt-dlp (never carries the timestamp: same video, same URL).
     pub url: String,
     pub platform: Platform,
     /// Video id / shortcode when known (used as a cache key), else a hash of the URL.
     pub key: String,
+    /// Start time the link points at, in seconds (YouTube `t=`, `start=`, `#t=1m23s`).
+    /// The section picker opens there for long videos.
+    pub start_s: Option<f64>,
 }
 
 /// Finds the first video link in shared text and normalises it.
@@ -41,7 +44,7 @@ pub fn extract(text: &str) -> Option<SharedLink> {
             let mut clean = u.clone();
             clean.set_fragment(None);
             let s = clean.to_string();
-            fallback = Some(SharedLink { key: format!("u{:016x}", fnv1a(s.as_bytes())), url: s, platform: Platform::Other });
+            fallback = Some(SharedLink { key: format!("u{:016x}", fnv1a(s.as_bytes())), url: s, platform: Platform::Other, start_s: None });
         }
     }
     fallback
@@ -102,7 +105,73 @@ fn youtube(u: &Url) -> Option<SharedLink> {
     } else {
         format!("https://www.youtube.com/watch?v={id}")
     };
-    Some(SharedLink { url, platform: Platform::Youtube, key: format!("yt_{id}") })
+    Some(SharedLink { url, platform: Platform::Youtube, key: format!("yt_{id}"), start_s: youtube_start(u) })
+}
+
+/// The timestamp of a YouTube link: `?t=83`, `?t=83s`, `?t=1m23s`, `?start=83`, `#t=1h2m3s`.
+/// The query wins over the fragment; 0 and unreadable values mean none.
+fn youtube_start(u: &Url) -> Option<f64> {
+    let from_query = u
+        .query_pairs()
+        .find(|(k, _)| k == "t" || k == "start" || k == "time_continue")
+        .and_then(|(_, v)| parse_timestamp(&v));
+    let from_fragment = || {
+        u.fragment()?
+            .split('&')
+            .find_map(|p| p.strip_prefix("t=").or_else(|| p.strip_prefix("start=")))
+            .and_then(parse_timestamp)
+    };
+    from_query.or_else(from_fragment).filter(|s| *s > 0.0)
+}
+
+/// "83", "83s", "83.5", "1m23s", "1h2m3s", "2m", "1:23", "1:02:03" → seconds.
+pub fn parse_timestamp(text: &str) -> Option<f64> {
+    let t = text.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains(':') {
+        let parts: Vec<&str> = t.split(':').collect();
+        if parts.len() > 3 || parts.iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        let mut total = 0.0;
+        for (i, p) in parts.iter().enumerate() {
+            let v: f64 = p.parse().ok()?;
+            // Minutes and seconds after the first field must be < 60.
+            if v < 0.0 || (i > 0 && v >= 60.0) {
+                return None;
+            }
+            total = total * 60.0 + v;
+        }
+        return Some(total);
+    }
+    if let Ok(v) = t.parse::<f64>() {
+        return (v.is_finite() && v >= 0.0).then_some(v);
+    }
+    let mut total = 0.0;
+    let mut num = String::new();
+    let mut seen_unit = false;
+    for c in t.chars() {
+        if c.is_ascii_digit() || c == '.' {
+            num.push(c);
+            continue;
+        }
+        let mult = match c {
+            'h' => 3600.0,
+            'm' => 60.0,
+            's' => 1.0,
+            _ => return None,
+        };
+        let v: f64 = num.parse().ok()?;
+        total += v * mult;
+        num.clear();
+        seen_unit = true;
+    }
+    if !num.is_empty() || !seen_unit {
+        return None;
+    }
+    Some(total)
 }
 
 fn instagram(u: &Url) -> Option<SharedLink> {
@@ -122,6 +191,7 @@ fn instagram(u: &Url) -> Option<SharedLink> {
             url: format!("https://www.instagram.com/{path}/"),
             platform: Platform::Instagram,
             key: format!("igs_{}", segs.last().unwrap()),
+            start_s: None,
         });
     }
     // /reel/<code>, /reels/<code>, /p/<code>, /tv/<code>, optionally preceded by /<username>/
@@ -139,6 +209,7 @@ fn instagram(u: &Url) -> Option<SharedLink> {
         url: format!("https://www.instagram.com/{kind}/{code}/"),
         platform: Platform::Instagram,
         key: format!("ig_{code}"),
+        start_s: None,
     })
 }
 
@@ -192,6 +263,44 @@ mod tests {
         );
         assert_eq!(url_of("https://instagram.com/share/r/_abc-1/"), "https://www.instagram.com/share/r/_abc-1/");
         assert_eq!(extract("https://www.instagram.com/share/r/_abc-1/").unwrap().platform, Platform::Instagram);
+    }
+
+    #[test]
+    fn youtube_timestamps_kept_apart_from_url() {
+        let l = extract("https://youtu.be/dQw4w9WgXcQ?t=83&si=abc").unwrap();
+        assert_eq!(l.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+        assert_eq!(l.key, "yt_dQw4w9WgXcQ");
+        assert_eq!(l.start_s, Some(83.0));
+        assert_eq!(extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m23s").unwrap().start_s, Some(83.0));
+        assert_eq!(extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83s").unwrap().start_s, Some(83.0));
+        assert_eq!(extract("https://www.youtube.com/watch?v=dQw4w9WgXcQ#t=1h2m3s").unwrap().start_s, Some(3723.0));
+        assert_eq!(extract("https://www.youtube.com/embed/dQw4w9WgXcQ?start=45").unwrap().start_s, Some(45.0));
+        assert_eq!(extract("https://youtube.com/live/dQw4w9WgXcQ?t=2m").unwrap().start_s, Some(120.0));
+        // Query wins over the fragment.
+        assert_eq!(extract("https://youtu.be/dQw4w9WgXcQ?t=10#t=20").unwrap().start_s, Some(10.0));
+        // No / zero / junk timestamps: none.
+        assert_eq!(extract("https://youtu.be/dQw4w9WgXcQ").unwrap().start_s, None);
+        assert_eq!(extract("https://youtu.be/dQw4w9WgXcQ?t=0").unwrap().start_s, None);
+        assert_eq!(extract("https://youtu.be/dQw4w9WgXcQ?t=abc").unwrap().start_s, None);
+        assert_eq!(extract("https://www.instagram.com/reel/ABC/?t=5").unwrap().start_s, None);
+    }
+
+    #[test]
+    fn timestamp_forms() {
+        assert_eq!(parse_timestamp("83"), Some(83.0));
+        assert_eq!(parse_timestamp("83.5"), Some(83.5));
+        assert_eq!(parse_timestamp("1m23s"), Some(83.0));
+        assert_eq!(parse_timestamp("1H2M3S"), Some(3723.0));
+        assert_eq!(parse_timestamp("1:23"), Some(83.0));
+        assert_eq!(parse_timestamp("1:02:03"), Some(3723.0));
+        assert_eq!(parse_timestamp(" 12:03 "), Some(723.0));
+        assert_eq!(parse_timestamp("1:75"), None);
+        assert_eq!(parse_timestamp("1::2"), None);
+        assert_eq!(parse_timestamp("1:2:3:4"), None);
+        assert_eq!(parse_timestamp("12x"), None);
+        assert_eq!(parse_timestamp("5m3"), None);
+        assert_eq!(parse_timestamp(""), None);
+        assert_eq!(parse_timestamp("-5"), None);
     }
 
     #[test]

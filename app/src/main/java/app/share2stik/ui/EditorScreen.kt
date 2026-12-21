@@ -122,7 +122,8 @@ fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
     LaunchedEffect(message) { message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
 
     val title = when (editor) {
-        is Editor.Ready -> editor.media.title ?: "New sticker"
+        // A section shows where it sits first ("12:03–12:13 of 24:51 · Title"): long titles get cut at the end.
+        is Editor.Ready -> (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
         is Editor.Saved -> "Sticker saved"
         else -> "New sticker"
     }

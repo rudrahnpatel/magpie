@@ -27,6 +27,8 @@ class MainActivity : ComponentActivity() {
             Share2stikTheme {
                 val editor by vm.editor.collectAsStateWithLifecycle()
                 val photo by photoVm.state.collectAsStateWithLifecycle()
+                val section by vm.sectionPicker.request.collectAsStateWithLifecycle()
+                val log by vm.log.collectAsStateWithLifecycle()
                 var settings by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = settings) { settings = false }
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
                     editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto)
+                    section != null -> SectionPickerScreen(section!!, log, onClose = { vm.cancel() })
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }
                 UpdatePrompt()

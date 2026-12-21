@@ -43,6 +43,27 @@ looping **animated sticker** with the clip's sound (or a still one).
 7. The **library** lists packs (marked Animated or Still) and stickers: tap to play,
    long-press to delete, rename/delete packs.
 
+## Long videos
+
+Videos longer than **2 minutes** (and live streams, or links whose length is unknown) are not
+downloaded whole. After "Checking video…" the **Pick a part** screen opens:
+
+- a low-res preview of the video streams right there (360p at most), with a scrub bar and the
+  time; **Mark start here** and **Mark end here** set the part at the playhead, or type the times
+  (`12:03`, `1:02:03`, `1m23s`). End starts at Start + 10 s; a part is 1 to 60 s;
+- a YouTube link with a timestamp (`?t=83`, `&t=1m23s`, `#t=1m23s`) opens at that time;
+- if the preview can't play (some sites, expired or blocked links), the thumbnail shows and the
+  typed times still work;
+- **Download this part** fetches only that part plus 3 s on each side; the editor then opens
+  with the part selected and the title shows where it is ("12:03–12:13 of 24:51");
+- **Download whole video anyway** keeps the old behaviour.
+
+Shorter videos and reels work exactly as before, with no extra wait: the same yt-dlp run checks
+the length and downloads. Measured on a computer, on a 10-minute YouTube video a 16 s part took 12 s and 7 MB at 720p
+instead of 58 s and 197 MB for the whole video (2 s and 2 MB vs 10 s and 32 MB at 360p). At
+720p YouTube sends a part at about real time, so expect a 16 s part to take about 16 s on the phone.
+Details in [`.notes/long_video_sections.md`](.notes/long_video_sections.md).
+
 ## Settings
 
 The gear on the main screen opens Settings:
@@ -186,7 +207,7 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
   share the sticker preview can take a few seconds while the piece under the selection is made.
 - The APK is large (about 80 MB for arm64) because it bundles Python, yt-dlp and ffmpeg. The first
   start of a download unpacks them, which takes a few seconds once.
-- Long videos download in full before trimming, so a long YouTube video takes a while.
+- Long videos: only the picked part (up to 60 s) is downloaded; live streams can't be cut.
 - Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - The in-app updater is off until a GitHub repo is set (see *Releases & updates*).
