@@ -316,6 +316,18 @@ pub fn adjust_q(q: f32, slope: f32, budget_left: f64, predicted_left: f64) -> f3
     (q + dq).clamp(0.0, Q_MAX)
 }
 
+/// A second, uniform-q pass: when the first left over 8 % of the budget unused or spread q by
+/// more than 15, the q that the real size and the slope say would fill 97 %. `None`: keep it.
+pub fn refine_q(mean_q: f32, min_q: f32, size: f64, max: f64, slope: f32) -> Option<f32> {
+    if size < 0.92 * max || mean_q - min_q > 15.0 {
+        let q2 = (mean_q + ((0.97 * max / size).ln() as f32) / slope).clamp(0.0, Q_MAX);
+        if q2 > mean_q + 1.0 || (mean_q - min_q > 15.0 && q2 > min_q + 5.0) {
+            return Some(q2);
+        }
+    }
+    None
+}
+
 /// Bytes a single-image WebP adds inside an animation: its VP8/ALPH chunks plus the ANMF header.
 fn mux_cost(webp: &[u8]) -> usize {
     let vp8x = if webp.len() > 16 && &webp[12..16] == b"VP8X" { 18 } else { 0 };
@@ -385,6 +397,9 @@ fn box_1d(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal
 
 /// One lossy WebP of an RGBA patch (alpha kept losslessly).
 pub fn encode_rgba(px: &[u8], w: usize, h: usize, q: f32, method: i32) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 || w > 16383 || h > 16383 || px.len() < w * h * 4 {
+        return Err(format!("bad patch {w}x{h} with {} bytes", px.len()));
+    }
     unsafe {
         let mut cfg: w::WebPConfig = std::mem::zeroed();
         if w::WebPConfigInitInternal(&mut cfg, w::WebPPreset::WEBP_PRESET_DEFAULT, q, w::WEBP_ENCODER_ABI_VERSION as i32) == 0 {
@@ -487,7 +502,10 @@ pub fn decode_anim(b: &[u8]) -> Result<(usize, usize, Vec<(Vec<u8>, u32)>), Stri
             return Err("not a decodable animated WebP".into());
         }
         let mut info = w::WebPAnimInfo::default();
-        w::WebPAnimDecoderGetInfo(dec, &mut info);
+        if w::WebPAnimDecoderGetInfo(dec, &mut info) == 0 {
+            w::WebPAnimDecoderDelete(dec);
+            return Err("cannot read animation info".into());
+        }
         let (cw, ch) = (info.canvas_width as usize, info.canvas_height as usize);
         let mut out = vec![];
         while w::WebPAnimDecoderHasMoreFrames(dec) != 0 {
@@ -715,6 +733,24 @@ impl Ctx<'_> {
     }
 
     /// Fit at one fps. `soften`: allowed to blur when the picture would drop under [`Q_SOFT`].
+    /// The first encode can miss: groups that overspend push later ones (and the shrink loop)
+    /// far down, leaving budget unused and an uneven picture. One more pass at a single q
+    /// aimed from the real result fixes both; kept only when its quality is higher.
+    fn encode_refined(&mut self, src: &Source, slots: &[Slot], q: f32, slope: f32) -> Result<Fit, FitErr> {
+        let fit = self.encode(src, slots, q, slope)?;
+        let (mq, qmin) = q_stats(&fit.frames);
+        let max = self.opts.max_bytes as f64;
+        let size = fit.bytes.len() as f64;
+        if let Some(q2) = refine_q(mq, qmin, size, max, slope) {
+            if let Ok(g) = self.encode(src, slots, q2, slope) {
+                if q_stats(&g.frames).0 > mq {
+                    return Ok(g);
+                }
+            }
+        }
+        Ok(fit)
+    }
+
     fn at_fps(&mut self, clip: &Clip, fps: f32, soften: bool) -> Result<(Fit, f32, u32), FitErr> {
         let slots = schedule(&clip.ts_ms, clip.end_ms, fps);
         let blurs: Vec<u32> = if soften { std::iter::once(0).chain(BLUR_RADII).collect() } else { vec![0] };
@@ -726,7 +762,7 @@ impl Ctx<'_> {
             if q < Q_SOFT && !last {
                 continue;
             }
-            match self.encode(&src, &slots, q, slope) {
+            match self.encode_refined(&src, &slots, q, slope) {
                 Ok(f) => {
                     let (mq, _) = q_stats(&f.frames);
                     if mq >= Q_SOFT || last {
@@ -763,8 +799,16 @@ pub fn source_fps(clip: &Clip) -> f32 {
 
 /// Encodes `clip` as an animated WebP within `opts.max_bytes`.
 pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
-    if clip.frames.is_empty() {
+    if clip.frames.is_empty() || clip.w == 0 || clip.h == 0 {
         return Err("no frames".into());
+    }
+    if let Mode::Fps(f) = opts.mode {
+        if !(1.0..=60.0).contains(&f) {
+            return Err(format!("fps {f} out of range 1-60"));
+        }
+    }
+    if opts.auto_fps.iter().any(|f| !(1.0..=60.0).contains(f)) || opts.max_bytes < 1024 {
+        return Err("bad auto fps list or byte budget".into());
     }
     if clip.frames.len() > MAX_FRAMES || clip.end_ms > MAX_MS {
         return Err(format!("clip too long: {} frames, {} ms (max {MAX_FRAMES}, {MAX_MS} ms)", clip.frames.len(), clip.end_ms));
@@ -789,7 +833,7 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
                 if cands.is_empty() {
                     cands.push(sfps.min(MIN_FPS));
                 }
-                cands.sort_by(|a, b| b.partial_cmp(a).unwrap());
+                cands.sort_by(|a, b| b.total_cmp(a));
                 let lowest = *cands.last().unwrap();
                 for &f in &cands {
                     if f == lowest {
@@ -801,7 +845,7 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
                     if q < q_floor(f) {
                         continue;
                     }
-                    match cx.encode(&src, &slots, q, slope) {
+                    match cx.encode_refined(&src, &slots, q, slope) {
                         Ok(fit) if q_stats(&fit.frames).0 >= q_floor(f) - 5.0 => return Ok((fit, f, 0)),
                         Ok(_) | Err(FitErr::TooBig) => continue,
                         Err(e) => return Err(e),
@@ -857,8 +901,11 @@ pub struct Args {
 pub fn encode_file(a: &Args) -> Result<Output, String> {
     let f = std::fs::File::open(&a.raw_path).map_err(|e| format!("cannot open frames: {e}"))?;
     let map = unsafe { memmap2::Mmap::map(&f) }.map_err(|e| format!("cannot map frames: {e}"))?;
+    if a.w == 0 || a.h == 0 || a.w > 4096 || a.h > 4096 || !(a.frame_ms.is_finite() && a.frame_ms >= 1.0 && a.frame_ms <= 1000.0) {
+        return Err(format!("bad frame geometry {}x{} / {} ms", a.w, a.h, a.frame_ms));
+    }
     let fsz = a.w * a.h * 4;
-    if fsz == 0 || map.len() < fsz * a.frame_count.max(1) {
+    if a.frame_count == 0 || map.len() / fsz < a.frame_count {
         return Err(format!("frames file has {} bytes, expected {} frames of {}x{}", map.len(), a.frame_count, a.w, a.h));
     }
     let n = a.frame_count.min(MAX_FRAMES);
@@ -1046,6 +1093,20 @@ mod tests {
         assert_eq!(adjust_q(50.0, 0.03, -5.0, 100.0), 38.0);
         let q = adjust_q(50.0, 0.03, 1000.0, 1100.0);
         assert!(q < 50.0 && q > 45.0);
+    }
+
+    #[test]
+    fn refine_only_when_it_helps() {
+        // Used 80 % of the budget: aim higher.
+        let q = refine_q(15.0, 1.0, 400_000.0, 512_000.0, 0.03).unwrap();
+        assert!(q > 20.0 && q <= Q_MAX, "{q}");
+        // Full and even: keep.
+        assert_eq!(refine_q(40.0, 35.0, 500_000.0, 512_000.0, 0.03), None);
+        // Already at the top.
+        assert_eq!(refine_q(Q_MAX, Q_MAX, 100_000.0, 512_000.0, 0.03), None);
+        // Full but uneven (groups overspent early): one uniform pass near the mean.
+        let q = refine_q(30.0, 5.0, 505_000.0, 512_000.0, 0.03).unwrap();
+        assert!((q - 30.0).abs() < 2.0, "{q}");
     }
 
     #[test]
