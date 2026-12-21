@@ -47,6 +47,35 @@ fn main() {
             }
             eprintln!("decoded {} frames -> {} canvases", frames.len(), n);
         }
-        _ => panic!("encode | decode"),
+        // compare <in.webp> <src.rgba> <src_frames> <frame_ms> <fps> <dec.rgb> <ref.rgb>
+        // At each output slot time of <fps>: the decoded canvas and the source frame the
+        // schedule picks, both flattened over mid grey (rgb24), for ffmpeg's ssim/psnr.
+        "compare" => {
+            let b = std::fs::read(&a[2]).unwrap();
+            let src = std::fs::read(&a[3]).unwrap();
+            let n: usize = a[4].parse().unwrap();
+            let ms: f64 = a[5].parse().unwrap();
+            let fps: f32 = a[6].parse().unwrap();
+            let (w, h, frames) = anim_webp::decode_anim(&b).unwrap();
+            let ts: Vec<u32> = (0..n).map(|i| (i as f64 * ms).round() as u32).collect();
+            let slots = anim_webp::schedule(&ts, (n as f64 * ms).round() as u32, fps);
+            let flat = |px: &[u8], out: &mut Vec<u8>| {
+                for p in px.chunks_exact(4) {
+                    for c in 0..3 {
+                        out.push(((p[c] as u32 * p[3] as u32 + 128 * (255 - p[3] as u32) + 127) / 255) as u8);
+                    }
+                }
+            };
+            let (mut d, mut r) = (Vec::new(), Vec::new());
+            for s in &slots {
+                let f = frames.iter().find(|(_, end)| *end > s.start_ms).unwrap_or(frames.last().unwrap());
+                flat(&f.0, &mut d);
+                flat(&src[s.src * w * h * 4..(s.src + 1) * w * h * 4], &mut r);
+            }
+            std::fs::write(&a[7], d).unwrap();
+            std::fs::write(&a[8], r).unwrap();
+            println!("{}", slots.len());
+        }
+        _ => panic!("encode | decode | compare"),
     }
 }
