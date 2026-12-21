@@ -4,10 +4,13 @@
 
 Animated stickers are encoded by our own encoder in the Rust core (`core/src/anim_webp.rs`)
 instead of ffmpeg's `libwebp_anim`. Each frame only carries the 16×16 blocks that really changed
-since what is on screen, so the same 500 KB holds a much sharper picture. On the host benchmark
-(4 real clips, 5 s and 10 s), wherever both encoders fit, native was ahead on every pair:
-**SSIM +0.02 to +0.06, PSNR +2 to +12 dB**. It also fits 13 of the 24 clip/length/fps cases where
-ffmpeg's softest rung was still over 500 KB (every 25 fps case, and most 10 s ones).
+since what is on screen. Host benchmark (4 real clips, 5 s and 10 s, time-aligned scoring), at
+the same fps where both fit (8 pairs): **clearly sharper on the talking head** (SSIM
++0.014..0.028, +2.8..4.5 dB), **a tie on cooking and the concert** (±0.005), **worse on the busy
+dance clip** at 10 fps (0.831 vs 0.871). It also fits 12 cases where even ffmpeg's softest rung
+is over 500 KB, notably **25 fps for 5 s clips** (talking 0.931, cooking 0.866, concert 0.882),
+which ffmpeg can't do at all. One native fit takes about as long as one ffmpeg encode at 4
+threads (0.5-3 s on the host), without the size-model probes.
 
 - Settings → Animated stickers → **Sharper encoder** (on by default). Off = the old ffmpeg path.
 - Cut-outs (Remove background) keep their own `PictureEncoder` (ffmpeg) pipeline.
@@ -63,18 +66,26 @@ flowchart LR
   groups, after each group `Δq = ln(budget_left / predicted_left) / slope`, clamped to −12..+3,
   with the limit at 0.985 × budget. Over 500 KB after assembly: the largest quarter of frames drop
   8 q until it fits. Then one **refinement** pass at a single q if the first pass left over 8 %
-  unused or spread q by more than 15 (group overspending early pushes the tail and the shrink
-  loop far down); kept only if its mean q is higher.
-- **Soften** (`soften`, alpha-weighted two-pass box blur, alpha untouched so the letterbox
-  doesn't bleed in): when the predicted q at an fps is under 10, the probes try blur radii
-  1, 2, 3, 5 and the first whose predicted q ≥ 10 gets the one full encode (the last radius is
-  used whatever its q). If even q0 is predicted > 1.1 × budget it stops early with "does not fit";
-  the app then saves at the next lower fps, as before.
+  of the budget unused; kept only if its mean q is higher. (A trigger on an uneven q spread
+  doubled the time for the same SSIM, so it was dropped.)
+- **Soften = lower detail** (`soften`: area-average down to detail/512, bilinear back up,
+  alpha-weighted, alpha untouched so the letterbox doesn't bleed in), like the ffmpeg path's
+  detail rungs. When the predicted q at full detail is under `soft_q` (10), the probes try detail
+  448, 384, 320, 256, 192 and the first whose predicted q ≥ 10 gets the one full encode (192 is
+  used whatever its q). If even q0 is predicted > 1.1 × budget it stops early with "does not
+  fit"; the app then saves at the next lower fps, as before. Tuned: soft_q 10 / 25 / 40 gave mean
+  SSIM 0.891 / 0.883 / 0.876 over 18 cases. A box blur (first version) was worse on 10 s clips.
+- **Cancel and priority:** the JNI call blocks, so `makeNative` registers a token and cancelling
+  its coroutine calls `cancel_anim_webp(token)`; the encoder checks between groups and probe
+  rounds and returns "cancelled". One native encode runs at a time (a Mutex), and its rayon
+  threads set nice 10 (`setpriority` per thread), like the ffmpeg runs' `nice -n 10`.
 - **Modes:** `fps` given = fit at that fps, never refuse unless even the softest picture is too
   big. `fps` null = Auto: from the smoothest candidate, the first whose fitted q meets the floor
   (q ≥ 50 above 16 fps, ≥ 40 above 9, ≥ 25 above 6), else the lowest fps (softened if needed). The
   app drives every slider stop with a fixed fps; Auto in the editor follows the finished native
-  results (`AnimatedSticker.nativeAutoStop`), because the ffmpeg size model predicts ffmpeg sizes.
+  results (`AnimatedSticker.nativeAutoStop`: smoothest stop with q ≥ floor at detail ≥ 384,
+  skipping failed stops), because the ffmpeg size model predicts ffmpeg sizes. It can only
+  switch once the smoother stops have finished (stops encode nearest-first).
 - **Two frames, fillers:** a still clip gives one frame; the encoder repeats the top-left block as
   a second frame (WhatsApp needs ≥2). Quick-add fillers pass `mark_alpha` (5, 4, 3) for pixel
   (0,0) of frame 0 (the overlay's transparent corner dot, alpha 6), so each filler is a distinct
@@ -85,73 +96,78 @@ flowchart LR
   length vs frame count); every libwebp return value is checked and every buffer freed with
   libwebp's own free functions.
 - JNI: `NativeCore.call("encode_anim_webp", {raw_path, out_path, w, h, frame_count, frame_ms,
-  end_ms, fps|null, max_bytes, auto_fps, threads, method, mark_alpha})` →
-  `{result: {size, fps, q, q_min, blur, frame_count, duration_ms, timings}, check: AnimInfo}`.
+  end_ms, fps|null, max_bytes, auto_fps, threads, method, mark_alpha, soft_q, token, nice})` →
+  `{result: {size, fps, q, q_min, detail, frame_count, duration_ms, timings}, check: AnimInfo}; `cancel_anim_webp({token})``.
+- APK: `libshare2stik_core.so` 900 KB → 1452 KB (arm64), ≈ +300 KB compressed in the APK.
 - Release builds compile libwebp at `opt-level 3` (`[profile.release.package.libwebp-sys]`); the
   rest of the core stays at `s`. NEON is on for arm64 (libwebp detects `__aarch64__`).
 - Tests (`cargo test`, `anim_webp::tests`): tolerance curve, block diff (noise vs real change,
   alpha), rect merge + blend safety, schedule/durations summing to 10 000 ms at every fps, secant
   q and budget correction, refinement rule, single-frame duplication, filler marks, decode-back
   (every slot's decoded canvas vs its source frame, PSNR > 30 dB, with a semi-transparent rounded
-  corner and a noisy variant), a tight-budget fit, soften keeping alpha.
+  corner and a noisy variant), a tight-budget fit, soften keeping alpha, cancel tokens, and a
+  `dispatch("encode_anim_webp")` test with exactly the keys Kotlin sends (plus bad geometry, a
+  short file and fps 0 coming back as errors). JVM: `nativeAutoStop`.
 
-## Benchmark (host, x86-64, 12 cores; `core/examples/anim_bench.rs`)
+## Benchmark (host, x86-64, 12 cores; `core/examples/anim_bench.rs`, `tool/anim_bench/`)
 
-Clips: a talking head with burned-in captions (VP9 720×1280), a cooking clip (AV1 1080p), a busy
-dance battle (H.264 720p), a dark noisy concert crowd (AV1 720p). Each went through the app's
-proxy (25 fps, short side 512, x264 superfast crf18 g5), a centre 1:1 crop to 512, the rounded
-mask and outline. **ffmpeg** = the app's own command line, with the first ladder rung that really
-fits 500 KB (the ideal outcome of the app's size model; detail downscale included; found by binary
-search over the ladder). **Native** = the same frames as raw RGBA, fixed fps. Quality: both files
-decoded with the same libwebp anim decoder, the canvas at each output slot compared with the
-source frame for that slot, both flattened over mid grey, ffmpeg `ssim` / `psnr`. Times: one
-encode; native excludes the raw frame dump (0.25 s for 5 s, 0.5 s for 10 s on the host);
-ffmpeg's includes decoding the proxy. Phone times will be several × slower; only the ratios mean
-something.
+Clips (public YouTube, `tool/anim_bench/make_assets.py`): a talking head with burned-in captions
+(VP9 720×1280), a cooking clip (AV1 1080p), a busy dance battle (H.264 720p), a dark noisy concert
+crowd (AV1 720p). Each went through the app's proxy (25 fps, short side 512, x264 superfast crf18
+g5), a centre 1:1 crop to 512, the rounded mask and outline. **ffmpeg** = the app's own command
+line with the first ladder rung that really fits 500 KB (the ideal outcome of the app's size
+model; detail downscale included; binary search over the ladder). **Native** = the same frames as
+raw RGBA, fixed fps, soft_q 10. **Scoring:** both files decoded by libwebp's anim decoder, flattened
+over mid grey, each output frame compared with the source frame *that encoder picked for it*
+(ffmpeg's `fps` filter for ffmpeg, our schedule for native), ffmpeg `ssim` / `psnr`.
 
-| Clip | Len | fps | ffmpeg: best rung that fits | ffmpeg SSIM / PSNR | ffmpeg time (1 encode / ladder search) | Native q (min) | Native KB | Native SSIM / PSNR | Native time 4 thr / 1 thr |
+A first scoring pass compared ffmpeg's frames with our schedule's picks, which can be one source
+frame off: it under-scored ffmpeg by 1.5-11 dB (a q75/d512 control read 30.5 dB instead of
+37.3 dB) and made native look like a win everywhere. The table uses the aligned scoring.
+
+Times: one encode; native excludes the raw frame dump (0.25 s for 5 s on the host), ffmpeg's
+includes decoding the proxy. Phone times will be several times slower; only ratios mean
+something. Single-thread native times exist only for the first rows (the last run was cut short).
+
+| Clip | Len | fps | ffmpeg: best rung that fits | ffmpeg SSIM / PSNR | ffmpeg 1 encode | Native detail, q (min) | Native KB | Native SSIM / PSNR | Native time 4 thr / 1 thr |
 |---|---|---|---|---|---|---|---|---|---|
-| talking | 5 s | 25 | does not fit | – | – | 15 (1) | 399 | 0.931 / 32.0 | 1.4 / 3.4 s |
-| talking | 5 s | 15 | q12 d256, 483 KB | 0.916 / 28.4 | 2.0 s / 10 s (5 enc) | 37 (28) | 447 | **0.957 / 34.6** | 1.4 / 2.9 s |
-| talking | 5 s | 10 | q30 d448, 487 KB | 0.932 / 29.4 | 1.4 s / 7 s (5 enc) | 59 (53) | 461 | **0.968 / 36.2** | 0.5 / 1.4 s |
-| talking | 10 s | 25 | does not fit | – | – | 1 (0) | 490 | 0.870 / 28.6 | 1.6 / 4.3 s |
-| talking | 10 s | 15 | does not fit | – | – | 8 (1), blur 1 | 468 | 0.878 / 27.4 | 2.5 / 7.5 s |
-| talking | 10 s | 10 | does not fit | – | – | 11 (3) | 478 | 0.933 / 32.3 | 0.9 / 2.3 s |
-| cooking | 5 s | 25 | does not fit | – | – | 4 (0) | 459 | 0.866 / 30.2 | 2.5 / 6.7 s |
-| cooking | 5 s | 15 | q12 d256, 458 KB | 0.885 / 27.9 | 2.0 s / 11 s (5 enc) | 20 (0) | 479 | **0.910 / 32.6** | 2.1 / 5.7 s |
-| cooking | 5 s | 10 | q40 d320, 489 KB | 0.904 / 27.1 | 1.5 s / 6 s (4 enc) | 46 (15) | 496 | **0.944 / 35.9** | 2.1 / 5.6 s |
+| talking | 5 s | 25 | does not fit | – | – | d512 q15 (1) | 399 | 0.931 / 32.0 | 1.7 / 3.5 s |
+| talking | 5 s | 15 | q12 d256, 483 KB | 0.929 / 30.1 | 2.0 s | d512 q37 (28) | 447 | 0.957 / 34.6 | 1.4 / 2.8 s |
+| talking | 5 s | 10 | q30 d448, 487 KB | 0.954 / 33.4 | 1.4 s | d512 q59 (53) | 461 | 0.968 / 36.2 | 0.5 / 1.4 s |
+| cooking | 5 s | 25 | does not fit | – | – | d512 q4 (0) | 459 | 0.866 / 30.2 | 2.5 / 6.9 s |
+| cooking | 5 s | 15 | q12 d256, 458 KB | 0.910 / 32.5 | 2.0 s | d512 q20 (0) | 479 | 0.910 / 32.6 | 1.4 / 3.1 s |
+| cooking | 5 s | 10 | q40 d320, 489 KB | 0.943 / 35.6 | 1.5 s | d512 q46 (15) | 496 | 0.944 / 35.9 | 1.4 / 3.5 s |
+| dance | 5 s | 25 | does not fit | – | – | does not fit | – | – | – |
+| dance | 5 s | 15 | does not fit | – | – | d192 q7 (0) | 495 | 0.761 / 24.2 | 2.8 / – |
+| dance | 5 s | 10 | q12 d256, 474 KB | 0.871 / 28.3 | 1.5 s | d448 q13 (0) | 463 | 0.831 / 25.7 | 3.0 / – |
+| concert | 5 s | 25 | does not fit | – | – | d192 q7 (1) | 494 | 0.882 / 26.1 | 2.7 / – |
+| concert | 5 s | 15 | q30 d448, 492 KB | 0.943 / 36.2 | 2.0 s | d512 q29 (8) | 487 | 0.943 / 36.2 | 2.0 / – |
+| concert | 5 s | 10 | q60 d448, 459 KB | 0.959 / 38.5 | 2.2 s | d512 q68 (61) | 495 | 0.964 / 39.3 | 0.7 / – |
+| talking | 10 s | 25 | does not fit | – | – | d512 q1 (0) | 490 | 0.870 / 28.6 | 1.8 / – |
+| talking | 10 s | 15 | does not fit | – | – | d256 q8 (1) | 475 | 0.892 / 28.6 | 2.3 / – |
+| talking | 10 s | 10 | does not fit | – | – | d512 q11 (3) | 478 | 0.933 / 32.3 | 1.6 / – |
 | cooking | 10 s | 25 | does not fit | – | – | does not fit | – | – | – |
-| cooking | 10 s | 15 | does not fit | – | – | 4 (0), blur 5 | 493 | 0.685 / 22.2 | 4.3 / 12.1 s |
-| cooking | 10 s | 10 | does not fit | – | – | 11 (0), blur 2 | 485 | 0.796 / 25.9 | 2.5 / 7.6 s |
-| dance | 5 s | 25 | does not fit | – | – | 2 (0), blur 5 | 476 | 0.592 / 20.4 | 4.5 / 12.6 s |
-| dance | 5 s | 15 | does not fit | – | – | 13 (0), blur 2 | 495 | 0.730 / 23.5 | 2.4 / 6.7 s |
-| dance | 5 s | 10 | q12 d256, 474 KB | 0.771 / 22.2 | 1.5 s / 8 s (5 enc) | 25 (14), blur 1 | 494 | **0.832 / 26.3** | 3.8 / 10.2 s |
+| cooking | 10 s | 15 | does not fit | – | – | d192 q0 (0) | 488 | 0.768 / 25.7 | 3.3 / – |
+| cooking | 10 s | 10 | does not fit | – | – | d192 q5 (0) | 482 | 0.816 / 26.6 | 2.5 / – |
 | dance | 10 s | 25 | does not fit | – | – | does not fit | – | – | – |
 | dance | 10 s | 15 | does not fit | – | – | does not fit | – | – | – |
-| dance | 10 s | 10 | does not fit | – | – | 5 (0), blur 5 | 486 | 0.562 / 19.9 | 3.6 / 10.4 s |
-| concert | 5 s | 25 | does not fit | – | – | 7 (0), blur 1 | 489 | 0.889 / 28.3 | 2.6 / 7.2 s |
-| concert | 5 s | 15 | q30 d448, 492 KB | 0.903 / 28.1 | 2.0 s / 10 s (5 enc) | 29 (9) | 487 | **0.943 / 36.2** | 1.8 / 4.9 s |
-| concert | 5 s | 10 | q60 d448, 459 KB | 0.901 / 27.2 | 2.2 s / 7 s (4 enc) | 68 (61) | 495 | **0.964 / 39.3** | 0.6 / 1.8 s |
+| dance | 10 s | 10 | does not fit | – | – | does not fit | – | – | – |
 | concert | 10 s | 25 | does not fit | – | – | does not fit | – | – | – |
-| concert | 10 s | 15 | does not fit | – | – | 5 (0), blur 2 | 468 | 0.862 / 25.2 | 3.2 / 9.7 s |
-| concert | 10 s | 10 | q12 d256, 480 KB | 0.884 / 26.4 | 2.5 s / 13 s (5 enc) | 10 (3) | 452 | **0.927 / 34.2** | 1.8 / 5.0 s |
-
-Native Auto picked: talking 5 s → 15 fps q37; concert 5 s → 12 fps q49; everything else 10 fps.
+| concert | 10 s | 15 | does not fit | – | – | d192 q3 (0) | 471 | 0.868 / 25.9 | 3.1 / – |
+| concert | 10 s | 10 | q12 d256, 480 KB | 0.931 / 34.5 | 2.5 s | d512 q10 (2) | 452 | 0.927 / 34.2 | 2.1 / – |
 
 Reading it:
-- Matched pairs (8): native wins all, SSIM +0.02..+0.06, PSNR +2.1..+12 dB, at the same or a
-  higher fps. ffmpeg's "q" is not comparable: it also lowers the detail (d256 = a 256 px picture
-  scaled up).
-- Native fits 13 cases ffmpeg can't. Some are poor (dance 10 s at 10 fps, SSIM 0.56): a 10 s busy
-  clip simply doesn't fit 500 KB well; native says "soft" there (blur > 0 shows the editor's soft
-  note) instead of failing.
-- Speed: one native fit (probes + encode + possible refinement) at 4 threads takes about the
-  time of one ffmpeg encode, and the app's ffmpeg path needs the 9-point size model plus usually
-  1-2 encodes per stop. Single-threaded native is 2-3× slower than 4 threads.
-- First version (v1) of the soften step ran a full encode per blur radius: up to 9 s for 10 s
-  at 25 fps on the host, SSIM 0.72. Picking the radius from the probes (v2) brought that to 1.6 s
-  and SSIM 0.87. The refinement pass costs one extra encode in some cases (e.g. cooking 5 s 10 fps
-  1.5 → 2.1 s) for the same or better quality.
+- Matched pairs (8): talking head native +0.028 / +0.014 SSIM (+4.5 / +2.8 dB): the static
+  background and letterbox cost nothing after frame 0. Cooking and concert: a tie (within
+  ±0.005). Dance at 10 fps: native **−0.040** (0.831 vs 0.871): ffmpeg's d256 q12 beats native's
+  d448 q13, so the soft rule picks too much detail on very busy footage. A stricter block
+  tolerance (×0.6, ×0.3) changed nothing there.
+- Native fits 12 cases ffmpeg can't: 25 fps for 5 s talking/cooking/concert clips at SSIM
+  0.87-0.93, and most 10 s clips at 10-15 fps (some only at detail 192, SSIM 0.77-0.87). Six
+  cases fit neither (10 s busy clips at 25 fps and all dance 10 s): the app falls back to a lower
+  fps or, for dance 10 s, fails as before.
+- Speed: one native fit at 4 threads is 0.5-3.3 s, about one ffmpeg encode; the app's ffmpeg
+  path also runs the 9-point size model and often a second encode. Single thread: 2-2.8× slower.
 
 ## Why
 
@@ -168,11 +184,21 @@ Reading it:
   independently in parallel.
 - **`exact = 0`** (the description said 1): with skipped blocks sent as alpha 0, letting libwebp
   flatten them is what makes them almost free; alpha is lossless, so nothing visible changes.
+- **Integrated, default on, despite the dance loss:** the talking-head gain and 25 fps for short
+  clips are the common case for stickers; busy-motion clips tie or lose a little. The default is
+  one line (`Prefs`, `native_encoder`) if a device test says otherwise.
 - **The ffmpeg size model still runs** in native mode (≈2 s on the phone, "Measuring sizes…"):
   the editor's estimate labels and the first stop to encode come from it. Native results replace
   the estimates as they finish and Auto follows them. Dropping the model for native is a follow-up.
 - **Cut-outs stay on ffmpeg**: they have their own per-frame mask pipeline (`PictureEncoder`);
   feeding them into the raw-frames path is a follow-up.
+
+## Still open
+
+- Busy-motion softening: choose the detail level by measured probe quality (decode the probe
+  patches, PSNR against the source) instead of the q ≥ 10 rule, to close the dance gap.
+- Skip the ffmpeg size model in native mode; encode smoothest-first when Auto is on.
+- Cut-outs through the raw-frames path.
 
 ## Not verified on a device
 
