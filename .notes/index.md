@@ -5,3 +5,4 @@
 - [photo_plus_sound.md](photo_plus_sound.md) — v1.2: photo (share/picker) + sound from link, file or voice take → still sticker with sound in a still pack
 - [long_video_sections.md](long_video_sections.md) — videos over 2 min: resolve first, section picker with a native stream preview, download only the marked part (`--download-sections`), host timings
 - [remove_background.md](remove_background.md) — v1.1 "Remove background": per-frame mask cache (15 fps, uncropped, segment once) + ffmpeg cut-out/outline encode for animated stickers, Person (selfie) vs Any subject models, still cut-out with exact round outline
+- [rust_webp_encoder.md](rust_webp_encoder.md) — native animated WebP encoder in the Rust core: 16×16 block deltas vs the on-screen canvas, q fit to 500 KB, WebPMux; host benchmark vs ffmpeg (SSIM +0.02..0.06, fits where ffmpeg can't), GPL note

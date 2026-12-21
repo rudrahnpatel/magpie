@@ -2,17 +2,23 @@ package app.share2stik.media
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import app.share2stik.Prefs
 import app.share2stik.core.Core
+import app.share2stik.core.CoreException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Animated stickers: the selected clip as a looping animated WebP (bundled ffmpeg, libwebp_anim)
@@ -91,12 +97,17 @@ object AnimatedSticker {
         val file: File, val fps: Int, val rung: Rung, val bytes: Long, val frames: Int, val durationMs: Long, val cpuMs: Long = 0,
         /** Made with a [PictureEncoder] (background cut out). */
         val cutout: Boolean = false,
+        /** Made by the Rust encoder ([makeNative]); [blur] is its softening radius (0 = none). */
+        val native: Boolean = false,
+        val blur: Int = 0,
     ) {
-        fun label() = String.format(Locale.ROOT, "%d fps · detail %d · q%d · %d KB", fps, rung.detail, rung.q, bytes / 1024)
+        fun label() = if (native) String.format(Locale.ROOT, "%d fps · q%d%s · %d KB", fps, rung.q, if (blur > 0) " · soft $blur" else "", bytes / 1024)
+        else String.format(Locale.ROOT, "%d fps · detail %d · q%d · %d KB", fps, rung.detail, rung.q, bytes / 1024)
         fun encodeJson(): JSONObject = JSONObject()
             .put("kind", "animated").put("fps", fps).put("detail", rung.detail).put("q", rung.q)
             .put("bytes", bytes).put("frames", frames).put("duration_ms", durationMs)
             .apply { if (cutout) put("cutout", true) }
+            .apply { if (native) put("encoder", "native").put("blur", blur) }
     }
 
     /** Only when even the softest picture is over 500 KB (practically never for ≤10 s). */
@@ -277,6 +288,7 @@ object AnimatedSticker {
      * most twice if the real file is still over 500 KB, and teaches the model the real size.
      */
     suspend fun make(ctx: Context, job: Job, model: Model, fps: Int, out: File, work: File, log: JobLog?): Result {
+        if (useNative(job)) return makeNative(ctx, job, fps, out, work, log)
         // Never refuse on a prediction: if nothing is predicted to fit, try the softest rung for real.
         var i = model.pick(fps, job.lengthS) ?: ladder.lastIndex
         repeat(4) { attempt ->
@@ -350,7 +362,108 @@ object AnimatedSticker {
      * ([step] 1..3), so each is a distinct file of the same size at any quality.
      */
     suspend fun remake(ctx: Context, job: Job, base: Result, step: Int, out: File, work: File, log: JobLog?): Boolean {
+        if (base.native) {
+            return runCatching { makeNative(ctx, job, base.fps, out, work, log, variant = step.coerceIn(1, 3)) }
+                .onFailure { log?.add("anim", "filler $step: ${it.message}") }.isSuccess
+        }
         val bytes = encode(ctx, job, base.fps, base.rung, out, work, log, variant = step.coerceIn(1, 3))
         return bytes <= MAX_BYTES && runCatching { Core.checkSticker(out.absolutePath, true) }.isSuccess
+    }
+
+    // ---------- Native encoder (Rust core, anim_webp.rs) ----------
+
+    /**
+     * The Rust encoder sends only the 16×16 blocks that changed in each frame, so the same
+     * 500 KB holds a much sharper picture (host benchmark in .notes/rust_webp_encoder.md).
+     * Cut-outs keep their own [PictureEncoder] pipeline.
+     */
+    fun useNative(job: Job) = job.picture == null && Prefs.nativeEncoder.value
+
+    /**
+     * Auto for native results: the smoothest stop whose real quality meets its fps's floor
+     * ([qFloor]) without softening; null while a smoother stop is still unknown or none does.
+     */
+    fun nativeAutoStop(results: Map<Int, Result>): Int? {
+        for (i in FPS_STOPS.indices) {
+            val r = results[i] ?: return null
+            if (r.blur == 0 && r.rung.q >= qFloor(FPS_STOPS[i])) return i
+        }
+        return null
+    }
+
+    private const val RAW_FPS = 25
+    private val rawLock = Mutex()
+
+    /**
+     * The job's frames as raw 512×512 RGBA at 25 fps, cropped, at full detail, with the rounded
+     * mask and outline: decoded from the proxy once per job; every fps and filler reads it
+     * (mmapped by the core). Only the current job's file is kept (≈100 MB per 4 s).
+     */
+    private suspend fun rawFrames(ctx: Context, job: Job, work: File, log: JobLog?): Pair<File, Int> = rawLock.withLock {
+        work.mkdirs()
+        val side = StickerImage.SIDE
+        val frameBytes = side.toLong() * side * 4
+        val f = File(work, "frames_${Integer.toHexString(job.key.hashCode())}.rgba")
+        if (f.length() > 0 && f.length() % frameBytes == 0L) return@withLock f to (f.length() / frameBytes).toInt()
+        work.listFiles { x -> x.name.startsWith("frames_") }?.forEach(File::delete)
+        val sz = "${job.content.first}x${job.content.second}"
+        val mask = File(work, "mask_$sz.png")
+        val overlay = File(work, "overlay_$sz.png")
+        val blink = File(work, "blink_${sz}_0.png")
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink) }
+        await(job)
+        val tmp = File(work, "frames.tmp")
+        val graph = "[0:v]fps=$RAW_FPS,${cropFilter(job)},scale=$cw:$ch:flags=lanczos,format=rgba[v];" +
+            "[1:v]format=gray[m];[v][m]alphamerge,pad=$side:$side:(ow-iw)/2:(oh-ih)/2:color=black@0[p];" +
+            "[p][2:v]overlay=0:0:format=auto[o]"
+        val t0 = System.nanoTime()
+        Tools.ffmpeg(
+            ctx,
+            listOf("-loglevel", "error") + job.proxy.input(job.startS, job.lengthS, work) + listOf(
+                "-i", mask.absolutePath, "-i", overlay.absolutePath, "-filter_complex", graph, "-map", "[o]",
+                "-frames:v", frames(job.lengthS, RAW_FPS).toString(), "-an", "-f", "rawvideo", "-pix_fmt", "rgba", "-y", tmp.absolutePath,
+            ),
+            log, low = true,
+        )
+        val n = (tmp.length() / frameBytes).toInt()
+        check(n > 0) { "no frames decoded for the sticker" }
+        tmp.renameTo(f)
+        log?.add("anim", String.format(Locale.ROOT, "native: %d frames decoded in %.1f s", n, (System.nanoTime() - t0) / 1e9))
+        f to n
+    }
+
+    /**
+     * Encodes the clip at [fps] with the Rust encoder: it fits the quality to 500 KB itself and
+     * softens the picture as a last resort, so it never needs the [Model]'s ladder. [variant]
+     * 1..3 (Quick-add fillers) changes one transparent corner pixel of the first frame.
+     */
+    suspend fun makeNative(ctx: Context, job: Job, fps: Int, out: File, work: File, log: JobLog?, variant: Int = 0): Result {
+        val (raw, n) = rawFrames(ctx, job, work, log)
+        val args = JSONObject()
+            .put("raw_path", raw.absolutePath).put("out_path", out.absolutePath)
+            .put("w", StickerImage.SIDE).put("h", StickerImage.SIDE)
+            .put("frame_count", n).put("frame_ms", 1000.0 / RAW_FPS)
+            .put("end_ms", min(10_000L, (job.lengthS * 1000).roundToLong()))
+            .put("fps", fps).put("max_bytes", MAX_BYTES)
+            // Leave a core for the UI and the proxy runner.
+            .put("threads", (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 6))
+        if (variant > 0) args.put("mark_alpha", 6 - variant) // the overlay's corner dot has alpha 6
+        val t0 = System.nanoTime()
+        val r = try {
+            withContext(Dispatchers.Default) { Core.encodeAnimWebp(args) }
+        } catch (e: CoreException) {
+            if (e.message?.contains("does not fit") == true) throw TooBigException(fps)
+            throw e
+        }
+        val res = r.getJSONObject("result")
+        val check = r.getJSONObject("check")
+        val q = res.getDouble("q").roundToInt()
+        val blur = res.optInt("blur")
+        log?.add("anim", String.format(Locale.ROOT, "native %d fps: q%d (min %d)%s, %d KB, %d frames in %.1f s, timings %s",
+            fps, q, res.getDouble("q_min").roundToInt(), if (blur > 0) ", soft $blur" else "", res.getLong("size") / 1024,
+            res.getInt("frame_count"), (System.nanoTime() - t0) / 1e9, res.optJSONObject("timings")))
+        checkFills(out, job.content)
+        return Result(out, fps, Rung(q, StickerImage.SIDE), out.length(), check.optInt("frame_count"), check.optLong("duration_ms"),
+            native = true, blur = blur)
     }
 }

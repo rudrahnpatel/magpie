@@ -95,4 +95,20 @@ class PureLogicTest {
         // A short clip fits q75 at 25 fps.
         assertEquals(0, m.autoStop(1.0))
     }
+
+    @Test
+    fun nativeAutoFollowsRealQuality() {
+        val a = app.share2stik.media.AnimatedSticker
+        fun r(fps: Int, q: Int, blur: Int = 0) = app.share2stik.media.AnimatedSticker.Result(
+            java.io.File("x"), fps, app.share2stik.media.AnimatedSticker.Rung(q, 512), 1, 2, 5000, native = true, blur = blur,
+        )
+        // 25 fps (floor 50) misses, 20 fps (floor 50) misses, 15 fps (floor 40) makes it.
+        val res = mapOf(0 to r(25, 30), 1 to r(20, 45), 2 to r(15, 41), 3 to r(12, 60))
+        assertEquals(2, a.nativeAutoStop(res))
+        // A smoother stop not finished yet: undecided.
+        assertEquals(null, a.nativeAutoStop(res - 1))
+        // Softened results never count as meeting the floor.
+        assertEquals(3, a.nativeAutoStop(res + (2 to r(15, 41, blur = 1))))
+        assertEquals(null, a.nativeAutoStop(mapOf(0 to r(25, 10), 1 to r(20, 10), 2 to r(15, 10), 3 to r(12, 10), 4 to r(10, 10))))
+    }
 }

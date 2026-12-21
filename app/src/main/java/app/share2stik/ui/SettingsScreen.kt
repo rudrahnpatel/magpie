@@ -61,6 +61,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val debug by Prefs.debug.collectAsStateWithLifecycle()
     val ipv4 by Prefs.forceIpv4.collectAsStateWithLifecycle()
     val motion by Prefs.motionStop.collectAsStateWithLifecycle()
+    val nativeEnc by Prefs.nativeEncoder.collectAsStateWithLifecycle()
     val version by vm.ytDlpVersion.collectAsStateWithLifecycle()
     val updating by vm.updating.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -131,6 +132,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     if (motion == 0) "Auto (up to ${stops[0]} fps)" else "${stops[motion]} fps",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
+                )
+                SwitchRow(
+                    "Sharper encoder",
+                    "Encodes animated stickers in the app's own encoder, which sends only the parts of each frame that change: " +
+                        "a much sharper picture in the same 500 KB, and faster. Off uses ffmpeg's encoder. Cut-outs always use ffmpeg.",
+                    nativeEnc, Prefs::setNativeEncoder,
                 )
             }
             Group {

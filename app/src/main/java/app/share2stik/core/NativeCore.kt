@@ -163,6 +163,9 @@ object Core {
         parsePack(obj("create_pack", root(root).put("name", name ?: JSONObject.NULL).put("animated", animated)))
 
     /** Throws [CoreException] when the WebP breaks WhatsApp's rules for that kind; returns its info. */
+    /** Native animated WebP from a raw RGBA frames file (see core/src/anim_webp.rs); `{result, check}`. Slow: call off the main thread. */
+    fun encodeAnimWebp(args: JSONObject): JSONObject = obj("encode_anim_webp", args)
+
     fun checkSticker(path: String, animated: Boolean): JSONObject =
         obj("check_sticker", JSONObject().put("path", path).put("animated", animated))
 

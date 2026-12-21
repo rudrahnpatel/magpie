@@ -428,7 +428,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                                 color = if (v.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
-                            if (failed == null && q != null && q < 30) {
+                            if (failed == null && ((q != null && q < 30) || (done?.blur ?: 0) > 0)) {
                                 Text(
                                     if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "Soft picture at $fps fps; a lower fps is sharper"
                                     else "Soft picture; a shorter clip is sharper",

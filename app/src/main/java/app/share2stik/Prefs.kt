@@ -20,6 +20,9 @@ object Prefs {
     /** Default index on the Smooth ↔ Sharp slider (0 = smoothest). */
     private val _motionStop = MutableStateFlow(0)
     val motionStop: StateFlow<Int> = _motionStop
+    /** Animated stickers: the Rust encoder (true) or ffmpeg's libwebp_anim. */
+    private val _nativeEncoder = MutableStateFlow(true)
+    val nativeEncoder: StateFlow<Boolean> = _nativeEncoder
 
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
@@ -27,11 +30,13 @@ object Prefs {
         _debug.value = sp.getBoolean("debug", false)
         _forceIpv4.value = sp.getBoolean("force_ipv4", true)
         _motionStop.value = sp.getInt("motion_stop", 0)
+        _nativeEncoder.value = sp.getBoolean("native_encoder", true)
     }
 
     fun setDebug(v: Boolean) { sp.edit().putBoolean("debug", v).apply(); _debug.value = v }
     fun setForceIpv4(v: Boolean) { sp.edit().putBoolean("force_ipv4", v).apply(); _forceIpv4.value = v }
     fun setMotionStop(v: Int) { sp.edit().putInt("motion_stop", v).apply(); _motionStop.value = v }
+    fun setNativeEncoder(v: Boolean) { sp.edit().putBoolean("native_encoder", v).apply(); _nativeEncoder.value = v }
 
     /** Last successful yt-dlp update check (ms since epoch), 0 = never. */
     var ytDlpCheckedAt: Long

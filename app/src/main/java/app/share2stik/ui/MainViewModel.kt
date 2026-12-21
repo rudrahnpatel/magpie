@@ -635,13 +635,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, log)
                         } ?: AnimatedSticker.make(ctx, job, model, fps, File(work, "variant_${++animSeq}_$fps.webp"), work, null)
                         // The model learned from this encode: refresh the estimates, and Auto's choice while it's on.
+                        // The size model predicts ffmpeg's sizes; with the native encoder Auto follows the real results.
                         val est = AnimatedSticker.FPS_STOPS.indices.associateWith { model.estimateLabel(AnimatedSticker.FPS_STOPS[it], job.lengthS) }
                         _editor.update { cur ->
                             if (cur !is Editor.Ready || cur.variants.key != key) cur
-                            else cur.copy(
-                                motionStop = if (cur.autoMotion) model.autoStop(job.lengthS) else cur.motionStop,
-                                variants = cur.variants.copy(results = cur.variants.results + (next to res), working = null, estimates = cur.variants.estimates + est),
-                            )
+                            else {
+                                val results = cur.variants.results + (next to res)
+                                cur.copy(
+                                    motionStop = when {
+                                        !cur.autoMotion -> cur.motionStop
+                                        res.native -> AnimatedSticker.nativeAutoStop(results) ?: cur.motionStop
+                                        else -> model.autoStop(job.lengthS)
+                                    },
+                                    variants = cur.variants.copy(results = results, working = null, estimates = cur.variants.estimates + est),
+                                )
+                            }
                         }
                     } catch (e: AnimatedSticker.TooBigException) {
                         log?.add("anim", "$fps fps: ${e.message}")
