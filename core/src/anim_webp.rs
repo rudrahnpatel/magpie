@@ -762,13 +762,14 @@ impl Ctx<'_> {
             if q < Q_SOFT && !last {
                 continue;
             }
+            // Hopeless even at q 0: don't spend a full encode finding out.
+            if q < 0.5 && self.predict(&src, &slots, 0.0)? > 1.1 * self.opts.max_bytes as f64 {
+                continue;
+            }
+            // The probes chose this blur; one encode (plus at most one refinement), no cascade
+            // of full encodes per blur level (that took 7-9 s for a 10 s clip on the host).
             match self.encode_refined(&src, &slots, q, slope) {
-                Ok(f) => {
-                    let (mq, _) = q_stats(&f.frames);
-                    if mq >= Q_SOFT || last {
-                        return Ok((f, fps, blur));
-                    }
-                }
+                Ok(f) => return Ok((f, fps, blur)),
                 Err(FitErr::TooBig) => last_err = FitErr::TooBig,
                 Err(e) => return Err(e),
             }
