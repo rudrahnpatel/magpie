@@ -1,0 +1,107 @@
+{
+ "_type": "playlist",
+ "id": "EXAMPLEid02",
+ "title": "Post by example.account",
+ "channel": "example.account",
+ "uploader": "Example account",
+ "entries": [
+  {
+   "id": "EXAMPLEid02_0",
+   "channel": "example.account",
+   "thumbnails": [
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide0_n.jpg?stp=dst-jpg_e35_s150x150_tt6",
+     "id": "0"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide0_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6",
+     "id": "1"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide0_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6",
+     "id": "2"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide0_n.jpg?stp=dst-jpg_e35_tt6",
+     "id": "3"
+    }
+   ],
+   "formats": []
+  },
+  {
+   "id": "EXAMPLEid02_1",
+   "channel": "example.account",
+   "thumbnails": [
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide1_n.jpg?stp=dst-jpg_e35_s150x150_tt6",
+     "id": "0"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide1_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6",
+     "id": "1"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide1_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6",
+     "id": "2"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide1_n.jpg?stp=dst-jpg_e35_tt6",
+     "id": "3"
+    }
+   ],
+   "formats": []
+  },
+  {
+   "id": "EXAMPLEid02_2",
+   "channel": "example.account",
+   "thumbnails": [
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide2_n.jpg?stp=dst-jpg_e35_s150x150_tt6",
+     "id": "0"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide2_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6",
+     "id": "1"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide2_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6",
+     "id": "2"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide2_n.jpg?stp=dst-jpg_e35_tt6",
+     "id": "3"
+    }
+   ],
+   "formats": [
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/o1/v/t16/clip.mp4",
+     "format_id": "1",
+     "height": 720
+    }
+   ]
+  },
+  {
+   "id": "EXAMPLEid02_3",
+   "channel": "example.account",
+   "thumbnails": [
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide3_n.jpg?stp=dst-jpg_e35_s150x150_tt6",
+     "id": "0"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide3_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6",
+     "id": "1"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide3_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6",
+     "id": "2"
+    },
+    {
+     "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/slide3_n.jpg?stp=dst-jpg_e35_tt6",
+     "id": "3"
+    }
+   ],
+   "formats": []
+  }
+ ]
+}

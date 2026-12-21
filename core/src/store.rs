@@ -97,6 +97,8 @@ pub struct PackStatus {
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewSticker {
     pub image_path: String,
+    /// Empty = a sticker without sound (WhatsApp allows it; `sticker_sound_file_name` stays empty).
+    #[serde(default)]
     pub sound_path: String,
     /// Tray icon candidate (96x96 PNG); used only if the pack has no tray yet.
     #[serde(default)]
@@ -280,9 +282,15 @@ impl Store {
         // Check files before taking the lock: reading them can be slow.
         let image = fs::read(&s.image_path).map_err(|e| format!("cannot read sticker image: {e}"))?;
         validate::check_sticker(&image, animated)?;
-        let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
-        let sound_info = validate::check_opus(&sound, s.max_sound_ms)?;
-        let mut warnings: Vec<String> = sound_info.warning.clone().into_iter().collect();
+        let has_sound = !s.sound_path.is_empty();
+        let (sound_ms, sound_warning) = if has_sound {
+            let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
+            let info = validate::check_opus(&sound, s.max_sound_ms)?;
+            (info.duration_ms, info.warning)
+        } else {
+            (0, None)
+        };
+        let mut warnings: Vec<String> = sound_warning.into_iter().collect();
         let emojis = if s.emojis.is_empty() { vec![DEFAULT_EMOJI.to_string()] } else { s.emojis.clone() };
         validate::check_emojis(&emojis)?;
         let mut variant_images = Vec::new();
@@ -315,7 +323,9 @@ impl Store {
             validate::check_file_name(&image_file, ".webp")?;
             validate::check_file_name(&sound_file, ".opus")?;
             move_file(Path::new(&s.image_path), &dir.join(&image_file)).map_err(|e| format!("cannot store sticker: {e}"))?;
-            move_file(Path::new(&s.sound_path), &dir.join(&sound_file)).map_err(|e| format!("cannot store sound: {e}"))?;
+            if has_sound {
+                move_file(Path::new(&s.sound_path), &dir.join(&sound_file)).map_err(|e| format!("cannot store sound: {e}"))?;
+            }
             if tray_ok && (pack.tray_image_file.is_none() || !dir.join(TRAY_FILE).exists()) {
                 if move_file(Path::new(s.tray_path.as_ref().unwrap()), &dir.join(TRAY_FILE)).is_ok() {
                     pack.tray_image_file = Some(TRAY_FILE.into());
@@ -325,13 +335,13 @@ impl Store {
             pack.stickers.push(Sticker {
                 id: id.clone(),
                 image_file,
-                sound_file: Some(sound_file.clone()),
+                sound_file: has_sound.then(|| sound_file.clone()),
                 emojis: emojis.clone(),
                 accessibility_text: a11y.clone(),
                 title: title.clone(),
                 source_url: s.source_url.clone(),
                 variant_of: None,
-                duration_ms: sound_info.duration_ms,
+                duration_ms: sound_ms,
                 encode: s.encode.clone(),
                 created_at: created,
             });
@@ -359,7 +369,7 @@ impl Store {
                     continue;
                 }
                 // Distinct sound file per sticker, as a precaution: one file per sticker is what the official sample does.
-                if fs::copy(dir.join(&sound_file), dir.join(&vsnd)).is_err() {
+                if has_sound && fs::copy(dir.join(&sound_file), dir.join(&vsnd)).is_err() {
                     fs::remove_file(dir.join(&vimg)).ok();
                     continue;
                 }
@@ -370,7 +380,7 @@ impl Store {
                 pack.stickers.push(Sticker {
                     id: vid,
                     image_file: vimg,
-                    sound_file: Some(vsnd),
+                    sound_file: has_sound.then_some(vsnd),
                     emojis: vemojis,
                     accessibility_text: Some(
                         format!("Variant {} of {}", i + 1, title.as_deref().unwrap_or("a sound sticker"))
@@ -381,7 +391,7 @@ impl Store {
                     title: title.as_ref().map(|t| format!("{t} (variant {})", i + 1)),
                     source_url: s.source_url.clone(),
                     variant_of: Some(id.clone()),
-                    duration_ms: sound_info.duration_ms,
+                    duration_ms: sound_ms,
                     encode: s.encode.clone(),
                     created_at: created,
                 });
@@ -579,6 +589,29 @@ mod tests {
         assert!(st.delete_sticker(&a.identifier, &first).unwrap_err().contains("at least 3"));
         st.set_added(&a.identifier, false).unwrap();
         assert_eq!(st.delete_sticker(&a.identifier, &first).unwrap().stickers.len(), 2);
+    }
+
+    /// A sticker without sound (photo-post batches): no opus file, no sound name for WhatsApp.
+    #[test]
+    fn soundless_sticker_is_stored_without_sound() {
+        let t = tmp("nosound");
+        let src = tmp("nosoundsrc");
+        let st = Store::new(&t.0);
+        let p = st.create_pack(None, false).unwrap();
+        let mut n = sticker(&src.0, 1, 0);
+        fs::remove_file(&n.sound_path).unwrap();
+        n.sound_path = String::new();
+        let r = st.add_sticker(&p.identifier, &n).unwrap();
+        let s = &r.pack.stickers[0];
+        assert_eq!((s.sound_file.clone(), s.duration_ms), (None, 0));
+        // Quick-add fillers of a soundless sticker are soundless too.
+        let mut n2 = sticker(&src.0, 2, 1);
+        fs::remove_file(&n2.sound_path).unwrap();
+        n2.sound_path = String::new();
+        let r2 = st.add_sticker(&p.identifier, &n2).unwrap();
+        assert!(r2.pack.stickers.iter().all(|x| x.sound_file.is_none()));
+        let s = st.status(&p.identifier).unwrap();
+        assert!(s.ready, "{:?}", s.issues);
     }
 
     /// The store file from the phone before animated packs existed still loads, as static.

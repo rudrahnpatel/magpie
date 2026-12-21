@@ -10,7 +10,10 @@ import app.share2stik.Prefs
 import app.share2stik.core.Core
 import app.share2stik.media.Audio
 import app.share2stik.media.Crop
+import app.share2stik.media.BatchPlan
+import app.share2stik.media.DlOptions
 import app.share2stik.media.DownloadException
+import app.share2stik.media.InstagramPhoto
 import app.share2stik.media.Downloader
 import app.share2stik.media.JobLog
 import app.share2stik.media.LocalImport
@@ -57,6 +60,31 @@ sealed interface PhotoSound {
     ) : PhotoSound
 }
 
+/** One slide of an Instagram photo post. [file] null until downloaded. */
+data class PostSlideUi(val index: Int, val thumb: Bitmap?, val file: File?)
+
+/**
+ * An Instagram photo post being turned into stickers. A single picture runs the normal Photo + sound
+ * flow (a sound is needed); a carousel ([carousel]) is a batch: tick slides, crop each if wanted,
+ * make N stickers, with no sound unless [withSound].
+ */
+data class PostUi(
+    /** "Getting the post…" while the info and pictures are fetched, else null. */
+    val loading: String? = null,
+    val author: String? = null,
+    val carousel: Boolean = false,
+    val slides: List<PostSlideUi> = emptyList(),
+    val videoSlides: Int = 0,
+    val selected: Set<Int> = emptySet(),
+    val crops: Map<Int, Crop> = emptyMap(),
+    /** The slide whose crop box is open (carousel only). */
+    val editing: Int? = null,
+    /** The song yt-dlp named for the post, if any ("artist title"). */
+    val songGuess: String? = null,
+    val withSound: Boolean = false,
+    val error: String? = null,
+)
+
 data class PhotoState(
     val jobDir: File,
     val photo: Bitmap?,
@@ -68,7 +96,10 @@ data class PhotoState(
     val saving: Boolean = false,
     val savingStage: String? = null,
     val photoError: String? = null,
+    val post: PostUi? = null,
 ) {
+    /** A batch (carousel) screen is up: the grid, not a single photo. */
+    val inBatchGrid: Boolean get() = post?.carousel == true && post.editing == null
     val size: VideoSize? get() = photo?.let { VideoSize(it.width, it.height) }
 }
 
@@ -124,7 +155,11 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
     fun setCrop(c: Crop) {
         val s = _state.value ?: return
         if (c == s.crop) return
-        _state.value = s.copy(crop = c)
+        val post = s.post
+        _state.value = s.copy(
+            crop = c,
+            post = if (post?.editing != null) post.copy(crops = post.crops + (post.editing to c)) else post,
+        )
         updatePreview()
     }
 
@@ -148,14 +183,27 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = s.copy(source = src)
     }
 
-    /** (a) A reel / YouTube link, downloaded with the usual yt-dlp path. */
+    /** (a) A reel / YouTube link, downloaded with the usual yt-dlp path. Text that isn't a link is a song name: YouTube search. */
     fun soundFromLink(text: String) {
         val link = runCatching { Core.extractLink(text) }.getOrNull()
         if (link == null) {
-            setSound(PhotoSound.Failed("No Instagram or YouTube link found in that text."))
+            if ("://" !in text && text.trim().length >= 2) soundFromSearch(text)
+            else setSound(PhotoSound.Failed("No Instagram or YouTube link found in that text."))
             return
         }
-        fetch(link.url) { dir, log ->
+        fetchSound(link.url, link.platform, DlOptions())
+    }
+
+    /** A song by name: the first YouTube match, audio only, at most 15 minutes. The found title shows in the clip editor. */
+    fun soundFromSearch(query: String) {
+        val q = query.filter { !it.isISOControl() }.trim().take(120)
+        if (q.length < 2) return
+        // "ytsearch1:" first, so a query can never be read as a yt-dlp option.
+        fetchSound("ytsearch1:$q", "youtube", DlOptions(extra = listOf("-f", "ba/b", "--no-write-playlist-metafiles", "--match-filter", "duration<=900 & !is_live")), "search: $q")
+    }
+
+    private fun fetchSound(url: String, platform: String?, opts: DlOptions, what: String = url) {
+        fetch(what) { dir, log ->
             if (YtDlp.neverUpdated()) {
                 setSound(PhotoSound.Loading("Updating yt-dlp…", null, "First run: fetching the latest yt-dlp"))
                 runCatching { log.step("update yt-dlp") { YtDlp.update(ctx, log) } }
@@ -165,17 +213,24 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
             YtDlp.fileLock.withLock {
                 log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
                 log.step("yt-dlp total") {
-                    Downloader.download(ctx, link.url, link.platform, dir, log, onProgress = { p ->
-                        val stage = when {
-                            p.detail.startsWith("Merging") -> "Merging…"
-                            p.fraction != null -> "Downloading the sound…"
-                            else -> "Finding the video…"
+                    try {
+                        Downloader.download(ctx, url, platform, dir, log, onProgress = { p ->
+                            val stage = when {
+                                p.detail.startsWith("Merging") -> "Merging…"
+                                p.fraction != null -> "Downloading the sound…"
+                                else -> "Finding the video…"
+                            }
+                            // yt-dlp's reader thread: don't bring "Downloading…" back after Cancel.
+                            _state.update { if (it?.sound is PhotoSound.Loading) it.copy(sound = PhotoSound.Loading(stage, p.fraction, p.detail)) else it }
+                        }, opts = opts)
+                    } catch (e: DownloadException) {
+                        if (url.startsWith("ytsearch1:") && "no video file was saved" in (e.message ?: "")) {
+                            throw DownloadException("The best match is longer than 15 minutes (or live). Paste a link to the exact song instead.", e.raw)
                         }
-                        // yt-dlp's reader thread: don't bring "Downloading…" back after Cancel.
-                        _state.update { if (it?.sound is PhotoSound.Loading) it.copy(sound = PhotoSound.Loading(stage, p.fraction, p.detail)) else it }
-                    })
+                        throw e
+                    }
                 }
-            }.let { Fetched(it.video, it.title, it.sourceUrl, wholeTake = false) }
+            }.let { Fetched(it.video, it.title, url.takeIf { u -> !u.startsWith("ytsearch1:") }, wholeTake = false) }
         }
     }
 
@@ -290,6 +345,129 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = s.copy(sound = snd.copy(range = Core.adjustClip(start, end, snd.duration, handle)))
     }
 
+    // ---------- Instagram photo posts ----------
+
+    private var postJob: Job? = null
+    private val postFiles = HashMap<Int, File>()
+
+    /**
+     * [url] is an Instagram post without video. Reads its info with yt-dlp (no login), downloads
+     * the pictures, then: one picture → the normal flow with it pre-loaded; a carousel → the batch grid.
+     * The post's song, when yt-dlp knows it, is looked up on YouTube.
+     */
+    fun openPost(url: String) {
+        closeNow()
+        postJob?.cancel()
+        postFiles.clear()
+        val jobDir = File(Paths.jobsDir(ctx), "photo_" + System.currentTimeMillis()).apply { mkdirs() }
+        val log = JobLog("instagram photo post").also { _log.value = it }
+        log.add("job", "photo post: $url")
+        _state.value = PhotoState(jobDir, null, post = PostUi(loading = "Getting the post…"))
+        fun post(f: (PostUi) -> PostUi) = _state.update { st -> st?.post?.let { st.copy(post = f(it)) } ?: st }
+        postJob = viewModelScope.launch {
+            try {
+                log.step("init") { Tools.ensureInit(ctx) }
+                val info = log.step("post info") { InstagramPhoto.fetchInfo(ctx, url, File(jobDir, "post"), log) }
+                val images = info.slides.withIndex().filter { it.value.imageUrl != null }
+                val videos = info.slides.count { it.video }
+                log.add("post", "${info.slides.size} slides: ${images.size} pictures, $videos videos · song ${info.songQuery ?: "unknown"}")
+                if (images.size == 1) {
+                    val f = log.step("picture") { InstagramPhoto.downloadImage(images[0].value.imageUrl!!, File(jobDir, "post"), images[0].index) }
+                    post { it.copy(loading = null, author = info.author, songGuess = info.songQuery, videoSlides = videos) }
+                    open(android.net.Uri.fromFile(f))
+                    if (info.songQuery != null) {
+                        setSource(SoundSource.LINK)
+                        soundFromSearch(info.songQuery)
+                    }
+                    return@launch
+                }
+                val slides = images.map { PostSlideUi(it.index, null, null) }
+                post {
+                    it.copy(
+                        loading = "Getting the pictures… 0/${images.size}", author = info.author, carousel = true, slides = slides,
+                        videoSlides = videos, songGuess = info.songQuery, selected = images.map { i -> i.index }.toSet(),
+                    )
+                }
+                for ((n, img) in images.withIndex()) {
+                    val f = InstagramPhoto.downloadImage(img.value.imageUrl!!, File(jobDir, "post"), img.index)
+                    postFiles[img.index] = f
+                    val thumb = withContext(Dispatchers.IO) { thumbOf(f) }
+                    post { p ->
+                        p.copy(
+                            loading = if (n + 1 < images.size) "Getting the pictures… ${n + 1}/${images.size}" else null,
+                            slides = p.slides.map { sl -> if (sl.index == img.index) sl.copy(thumb = thumb, file = f) else sl },
+                        )
+                    }
+                }
+                log.add("post", "all ${images.size} pictures downloaded")
+                withContext(Dispatchers.IO) { log.save(ctx) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.add("error", "post: ${e.javaClass.simpleName}: ${e.message}")
+                (e as? DownloadException)?.raw?.let { log.add("error", "stderr tail:\n$it") }
+                log.save(ctx)
+                val msg = e.message ?: "Couldn't get the post."
+                post { it.copy(loading = null, error = msg) }
+                _state.update { it?.copy(photoError = msg) }
+            }
+        }
+    }
+
+    private fun thumbOf(f: File, maxSide: Int = 320): Bitmap? = runCatching {
+        val b = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.absolutePath, b)
+        val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = PhotoImport.sampleSize(b.outWidth, b.outHeight, maxSide) }
+        android.graphics.BitmapFactory.decodeFile(f.absolutePath, o)
+    }.getOrNull()
+
+    fun toggleSlide(index: Int) = updatePost { it.copy(selected = if (index in it.selected) it.selected - index else it.selected + index) }
+
+    fun selectAllSlides(all: Boolean) = updatePost { p ->
+        p.copy(selected = if (all) p.slides.filter { it.file != null }.map { it.index }.toSet() else emptySet())
+    }
+
+    private fun updatePost(f: (PostUi) -> PostUi) = _state.update { st -> st?.post?.let { st.copy(post = f(it)) } ?: st }
+
+    /** Opens the crop box on slide [index] (the centre 1:1 unless it was cropped before). */
+    fun editSlide(index: Int) {
+        val s = _state.value ?: return
+        val file = postFiles[index] ?: return
+        val crop = s.post?.crops?.get(index) ?: Crop()
+        updatePost { it.copy(editing = index) }
+        _state.update { it?.copy(photo = null, preview = null, crop = crop, photoError = null) }
+        viewModelScope.launch {
+            try {
+                val bmp = PhotoImport.load(ctx, android.net.Uri.fromFile(file))
+                // Still on this slide? (Back, or another slide, may have come first.)
+                if (_state.value?.post?.editing != index) return@launch
+                _state.update { it?.copy(photo = bmp) }
+                updatePreview()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it?.copy(photoError = e.message ?: "Couldn't read the picture.") }
+            }
+        }
+    }
+
+    /** Back from a slide's crop box to the grid; the crop stays. */
+    fun doneEditing() {
+        val s = _state.value ?: return
+        val i = s.post?.editing ?: return
+        previewJob?.cancel()
+        _state.value = s.copy(post = s.post.copy(editing = null, crops = s.post.crops + (i to s.crop)), photo = null, preview = null, photoError = null)
+    }
+
+    /** The "Add the post's song to all" switch. Turning it on with a known song starts the lookup. */
+    fun setWithSound(on: Boolean) {
+        val s = _state.value ?: return
+        val post = s.post ?: return
+        _state.value = s.copy(post = post.copy(withSound = on), source = if (on && post.songGuess != null) SoundSource.LINK else s.source)
+        if (on && post.songGuess != null && s.sound is PhotoSound.None) soundFromSearch(post.songGuess)
+        if (!on && s.sound is PhotoSound.Loading) cancelSound()
+    }
+
     // ---------- Saving ----------
 
     /** [packId] null = a new still pack named [newPackName] (blank = "My sounds N"). */
@@ -382,6 +560,140 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    /**
+     * Carousel batch: one sticker per ticked slide, in order, one at a time (the phone is slow and short
+     * of RAM). Every sticker is the full still path (crop filling the canvas, WebP ≤100 KB, core
+     * validators). No sound unless [PostUi.withSound] and a clip is ready: then one Opus encode is copied
+     * to every sticker. The batch fills the chosen pack ([haveInPack] stickers, [chosenName]) up to 30 and
+     * spills into new packs ("name 2", …); a new pack is named [newPackName] or after the post's author.
+     * Stickers already saved stay when a later one fails.
+     */
+    fun saveBatch(
+        packId: String?, chosenName: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int,
+        onSaved: (Editor.Saved, JobLog) -> Unit, say: (String) -> Unit,
+    ) {
+        val s = _state.value ?: return
+        val post = s.post ?: return
+        if (s.saving) return
+        val picks = post.slides.filter { it.index in post.selected && it.file != null }.sortedBy { it.index }
+        if (picks.isEmpty()) return
+        val snd = (s.sound as? PhotoSound.Ready)?.takeIf { post.withSound }
+        val chunks = BatchPlan.split(picks.size, if (packId != null) BatchPlan.PACK_MAX - haveInPack else null)
+        val roomInChosen = packId != null && BatchPlan.PACK_MAX - haveInPack > 0
+        val base = chosenName ?: newPackName?.takeIf { it.isNotBlank() } ?: BatchPlan.nameFromAuthor(post.author)
+        val log = _log.value ?: JobLog("photo post").also { _log.value = it }
+        _state.value = s.copy(saving = true, savingStage = "Making sticker 1 of ${picks.size}…")
+        log.add("job", "batch: ${picks.size} stickers in ${chunks.size} pack(s) $chunks, sound ${snd != null}")
+        viewModelScope.launch {
+            var saved = 0
+            var last: Core.AddResult? = null
+            var lastPack: String? = null
+            var failure: String? = null
+            val packNames = ArrayList<String>()
+            try {
+                val work = File(s.jobDir, "out").apply { mkdirs() }
+                var master: File? = null
+                if (snd != null) {
+                    _state.update { it?.copy(savingStage = "Encoding sound…") }
+                    master = File(work, "sound_master.opus")
+                    log.step("encode") { Audio.encodeOpus(ctx, snd.file, snd.range.start, snd.range.length, master, log) }
+                    log.add("check", "sound ok: ${withContext(Dispatchers.IO) { Core.checkSound(master.absolutePath) }}")
+                }
+                var next = 0
+                for ((ci, size) in chunks.withIndex()) {
+                    // The chosen pack takes the first chunk when it had room; everything else is a new pack.
+                    val existing = ci == 0 && roomInChosen
+                    val pack = if (existing) packId!! else withContext(Dispatchers.IO) {
+                        Core.createPack(root, BatchPlan.newPackName(base, if (packId != null && !roomInChosen) ci + 1 else ci), false).identifier
+                    }
+                    var inPack = if (existing) haveInPack else 0
+                    for (k in 0 until size) {
+                        val slide = picks[next++]
+                        _state.update { it?.copy(savingStage = "Making sticker $next of ${picks.size}…") }
+                        val dir = File(work, "s$next").apply { mkdirs() }
+                        val photo = PhotoImport.load(ctx, android.net.Uri.fromFile(slide.file!!))
+                        val crop = post.crops[slide.index] ?: Crop()
+                        val sz = VideoSize(photo.width, photo.height)
+                        val image = File(dir, "sticker.webp")
+                        val tray = File(dir, "tray.png")
+                        val main = withContext(Dispatchers.Default) { StickerImage.compose(photo, crop, sz) }
+                        withContext(Dispatchers.IO) {
+                            StickerImage.writeWebp(main, image)
+                            if (k == 0) StickerImage.writeTray(main, tray)
+                        }
+                        val soundCopy = master?.let { m -> File(dir, "sound.opus").also { m.copyTo(it, overwrite = true) } }
+                        // Fillers only for a tiny batch that leaves its pack under 3 (a batch of 3+ needs none).
+                        val fillers = if (quickAdd && picks.size < 3 && k == size - 1 && inPack < 2) {
+                            withContext(Dispatchers.Default) {
+                                val seen = mutableSetOf(image.readBytes().contentHashCode())
+                                PhotoImport.fillerMarks(2 - inPack).mapIndexedNotNull { i, (x, y) ->
+                                    val f = File(dir, "variant_$i.webp")
+                                    val b = main.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+                                    android.graphics.Canvas(b).drawRect(x.toFloat(), y.toFloat(), x + 2f, y + 2f,
+                                        android.graphics.Paint().apply { color = android.graphics.Color.argb(6, 255, 255, 255) })
+                                    StickerImage.writeWebp(b, f)
+                                    if (seen.add(f.readBytes().contentHashCode())) f else { f.delete(); null }
+                                }.take(2 - inPack)
+                            }
+                        } else emptyList()
+                        val title = "${post.author ?: "Instagram"} ${slide.index + 1}"
+                        val r = withContext(Dispatchers.IO) {
+                            Core.addSticker(
+                                root, pack,
+                                Core.NewSticker(
+                                    imagePath = image.absolutePath,
+                                    soundPath = soundCopy?.absolutePath ?: "",
+                                    trayPath = if (k == 0) tray.absolutePath else null,
+                                    title = title,
+                                    sourceUrl = null,
+                                    variantImagePaths = fillers.map { it.absolutePath },
+                                    encode = JSONObject().put("kind", "photo").put("bytes", image.length()).put("crop", crop.toString())
+                                        .put("slide", slide.index).also { e -> snd?.let { e.put("sound_start_s", it.range.start).put("sound_len_s", it.range.length) } },
+                                ),
+                            )
+                        }
+                        saved++
+                        last = r
+                        lastPack = pack
+                        inPack = r.pack.stickers.size
+                        if (packNames.lastOrNull() != r.pack.name) packNames += r.pack.name
+                        dir.deleteRecursively()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.add("error", "${e.javaClass.simpleName}: ${e.message}")
+                failure = e.message ?: e.javaClass.simpleName
+            }
+            val r = last
+            val pack = lastPack
+            if (r == null || pack == null) {
+                _state.update { it?.copy(saving = false, savingStage = null) }
+                log.save(ctx)
+                _message.value = "Couldn't make the stickers: ${failure ?: "nothing was saved"}"
+                return@launch
+            }
+            val status = withContext(Dispatchers.IO) { Core.status(root, pack) }
+            val shareCopy = snd?.let { sn ->
+                File(Paths.sharedDir(ctx), safeName(sn.title ?: "Photo sound") + ".opus").also { f -> File(s.jobDir, "out/sound_master.opus").copyTo(f, overwrite = true) }
+            }
+            log.add("job", "batch saved $saved of ${picks.size} in $packNames · ${log.timingSummary()}")
+            log.save(ctx)
+            ctx.contentResolver.notifyChange(StickerContentProvider.METADATA_URI, null)
+            val where = if (packNames.size > 1) " in ${packNames.size} packs (${packNames.joinToString(", ")})" else ""
+            val note = when {
+                failure != null -> "Saved $saved of ${picks.size}$where. Stopped: $failure"
+                packNames.size > 1 -> "Saved $saved stickers$where."
+                else -> null
+            }
+            closeNow()
+            note?.let(say)
+            onSaved(Editor.Saved(pack, r.pack.name, shareCopy, "${post.author ?: "Instagram"} post", r, status), log)
+        }
+    }
+
     /** Closes the flow and deletes its work files. Ignored while saving (the save closes it itself). */
     fun close() {
         if (_state.value?.saving == true) return
@@ -389,6 +701,8 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun closeNow() {
+        postJob?.cancel()
+        postFiles.clear()
         soundJob?.cancel()
         previewJob?.cancel()
         meterJob?.cancel()

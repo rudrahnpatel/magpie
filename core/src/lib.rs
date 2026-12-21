@@ -7,6 +7,7 @@
 pub mod anim_webp;
 pub mod clip;
 pub mod links;
+pub mod photo_post;
 pub mod section;
 pub mod store;
 pub mod validate;
@@ -47,6 +48,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         "extract_link" => to_value(links::extract(&arg::<String>(args, "text")?)),
         "parse_timestamp" => to_value(links::parse_timestamp(&arg::<String>(args, "text")?)),
         "probe_info" => to_value(section::probe_file(Path::new(&arg::<String>(args, "path")?))?),
+        "photo_post_info" => to_value(photo_post::parse_file(Path::new(&arg::<String>(args, "path")?))?),
         "plan_section" => to_value(section::plan(arg(args, "start")?, opt(args, "end")?, opt(args, "duration")?)),
         "section_limits" => Ok(json!({
             "long_video_s": section::LONG_VIDEO_S,
