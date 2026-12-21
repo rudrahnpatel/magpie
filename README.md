@@ -55,6 +55,17 @@ looping **animated sticker** with the clip's sound (or a still one).
 7. The **library** lists packs (marked Animated or Still) and stickers: tap to play,
    long-press to delete, rename/delete packs.
 
+## Instagram photo posts
+
+A link to a post **without video** (a meme picture, a carousel of photos; yt-dlp says "There is no
+video in this post") opens Photo + sound instead of failing. One picture is pre-loaded; a carousel
+shows a grid: tick the slides (Select all), tap one to crop it (default centre 1:1), **Make N
+stickers**. Plain still stickers with no sound by default, or add one sound to all of them. A batch
+fills the chosen pack up to 30 and continues in "name 2" (a new pack is named after the account).
+yt-dlp doesn't expose a photo post's song when logged out, so the song is something you add (or type
+a song name in the Link field). Video slides in a carousel are skipped. Details in
+[`.notes/instagram_photo_posts.md`](.notes/instagram_photo_posts.md).
+
 ## Long videos
 
 Videos longer than **2 minutes** (and live streams, or links whose length is unknown) are not

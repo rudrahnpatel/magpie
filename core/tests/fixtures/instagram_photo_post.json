@@ -1,0 +1,76 @@
+{
+ "id": "EXAMPLEid01",
+ "title": "Video by example.account",
+ "channel": "example.account",
+ "uploader": "Example account",
+ "uploader_id": "0",
+ "like_count": 0,
+ "comment_count": 0,
+ "http_headers": {
+  "Referer": "https://www.instagram.com/"
+ },
+ "formats": [],
+ "thumbnails": [
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6&_nc_sid=REDACTED",
+   "id": "0"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s1080x1080_tt6&_nc_sid=REDACTED",
+   "id": "1"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s150x150_tt6&_nc_sid=REDACTED",
+   "id": "2"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s240x240_tt6&_nc_sid=REDACTED",
+   "id": "3"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s240x240_tt6&_nc_sid=REDACTED",
+   "id": "4"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s320x320_tt6&_nc_sid=REDACTED",
+   "id": "5"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s320x320_tt6&_nc_sid=REDACTED",
+   "id": "6"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s480x480_tt6&_nc_sid=REDACTED",
+   "id": "7"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s480x480_tt6&_nc_sid=REDACTED",
+   "id": "8"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6&_nc_sid=REDACTED",
+   "id": "9"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s640x640_sh2.08_tt6&_nc_sid=REDACTED",
+   "id": "10"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s720x720_tt6&_nc_sid=REDACTED",
+   "id": "11"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_s750x750_sh2.08_tt6&_nc_sid=REDACTED",
+   "id": "12"
+  },
+  {
+   "url": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_tt6&_nc_sid=REDACTED",
+   "id": "13"
+  }
+ ],
+ "thumbnail": "https://scontent-xxx1-1.cdninstagram.com/v/t51.00000-15/EXAMPLE_n.jpg?stp=dst-jpg_e35_tt6&_nc_sid=REDACTED",
+ "webpage_url": "https://www.instagram.com/p/EXAMPLEid01/",
+ "extractor": "Instagram",
+ "extractor_key": "Instagram",
+ "_type": "video"
+}

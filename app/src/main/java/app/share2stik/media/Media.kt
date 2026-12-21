@@ -17,7 +17,7 @@ import java.util.Locale
 data class SourceMedia(val video: File, val title: String?, val sourceUrl: String?, val jobDir: File, val section: SectionInfo? = null)
 
 /** [raw] is yt-dlp's stderr tail, shown in debug mode. */
-class DownloadException(message: String, val raw: String? = null, val suggestUpdate: Boolean = false, val networkHint: Boolean = false) : Exception(message)
+open class DownloadException(message: String, val raw: String? = null, val suggestUpdate: Boolean = false, val networkHint: Boolean = false) : Exception(message)
 
 /** Download progress for the UI: [fraction] null while unknown. */
 data class DlProgress(val fraction: Float?, val detail: String)
@@ -97,7 +97,11 @@ object Downloader {
                 result = attempt(ctx, url, jobDir, log, false, onProgress, opts)
             }
         }
-        if (result.exit != 0) throw classify(result)
+        if (result.exit != 0) {
+            val e = classify(result)
+            if (InstagramPhoto.isNoVideoError(result.stderrTail.joinToString("\n"), platform)) throw PhotoPostException(url, e.raw)
+            throw e
+        }
         val video = jobDir.listFiles()
             ?.filter { it.name.startsWith("media.") && !it.name.endsWith(".json") && it.length() > 0 }
             ?.maxByOrNull { it.length() }

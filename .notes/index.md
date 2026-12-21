@@ -5,3 +5,4 @@
 - [photo_plus_sound.md](photo_plus_sound.md) — v1.2: photo (share/picker) + sound from link, file or voice take → still sticker with sound in a still pack
 - [long_video_sections.md](long_video_sections.md) — videos over 2 min: resolve first, section picker with a native stream preview, download only the marked part (`--download-sections`), host timings
 - [remove_background.md](remove_background.md) — v1.1 "Remove background": per-frame mask cache (15 fps, uncropped, segment once) + ffmpeg cut-out/outline encode for animated stickers, Person (selfie) vs Any subject models, still cut-out with exact round outline
+- [instagram_photo_posts.md](instagram_photo_posts.md) — Instagram posts with no video: what yt-dlp exposes (pictures yes, music no), single picture into Photo + sound, carousel batch grid with per-slide crop, soundless stickers, packs of 30

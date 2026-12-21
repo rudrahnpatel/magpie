@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,6 +26,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             Share2stikTheme {
+                // A link that turned out to be a photo post (no video): Photo + sound takes it from here.
+                LaunchedEffect(Unit) { vm.photoPosts.collect { photoVm.openPost(it) } }
                 val editor by vm.editor.collectAsStateWithLifecycle()
                 val photo by photoVm.state.collectAsStateWithLifecycle()
                 val section by vm.sectionPicker.request.collectAsStateWithLifecycle()
@@ -32,7 +35,7 @@ class MainActivity : ComponentActivity() {
                 var settings by rememberSaveable { mutableStateOf(false) }
                 BackHandler(enabled = settings) { settings = false }
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
-                BackHandler(enabled = !settings && photo != null) { photoVm.close() }
+                BackHandler(enabled = !settings && photo != null) { if (photo?.post?.editing != null) photoVm.doneEditing() else photoVm.close() }
                 when {
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)

@@ -15,6 +15,7 @@ import app.share2stik.media.CutoutEncode
 import app.share2stik.media.MaskCache
 import app.share2stik.media.Audio
 import app.share2stik.media.Crop
+import app.share2stik.media.PhotoPostException
 import app.share2stik.media.Proxy
 import app.share2stik.media.VideoSize
 import androidx.compose.ui.graphics.ImageBitmap
@@ -40,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -153,6 +155,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val ytDlpVersion: StateFlow<String?> = _ytDlpVersion
     private val _updating = MutableStateFlow(false)
     val updating: StateFlow<Boolean> = _updating
+
+    private val _photoPosts = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
+    /** Links whose post turned out to have no video (a photo post): MainActivity opens them in Photo + sound. */
+    val photoPosts: kotlinx.coroutines.flow.Flow<String> = _photoPosts.receiveAsFlow()
 
     private var job: Job? = null
     private var saveJob: Job? = null
@@ -318,6 +324,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 log.add("job", "cancelled")
                 withContext(NonCancellable) { log.save(ctx) }
                 throw e
+            } catch (e: PhotoPostException) {
+                // No video, but a photo post: the Photo + sound flow takes over (MainActivity listens).
+                jobDir.deleteRecursively()
+                log.add("job", "no video in this post: opening it as a photo post")
+                log.save(ctx)
+                _editor.value = Editor.Closed
+                _photoPosts.trySend(e.url)
             } catch (e: DownloadException) {
                 jobDir.deleteRecursively()
                 log.add("error", e.message ?: "Download failed")
