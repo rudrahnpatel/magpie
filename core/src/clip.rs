@@ -26,8 +26,12 @@ pub enum Handle {
     Move,
 }
 
+/// Longest media time we reason about (~31 years); beyond it `x * 1000.0` in `round_ms` would
+/// overflow to infinity for f64::MAX-sized values from JNI.
+const MAX_TIME_S: f64 = 1e9;
+
 fn finite(x: f64) -> f64 {
-    if x.is_finite() { x } else { 0.0 }
+    if x.is_finite() { x.clamp(-MAX_TIME_S, MAX_TIME_S) } else { 0.0 }
 }
 
 /// Brings a proposed range back within the rules: inside [0, duration], at least MIN_CLIP_S
@@ -63,7 +67,7 @@ pub fn adjust(start: f64, end: f64, duration: f64, handle: Handle) -> Range {
             s = s.max(0.0);
         }
     }
-    Range { start: round_ms(s), end: round_ms(e) }
+    finish(s, e, duration)
 }
 
 /// Range the selector opens with: DEFAULT_CLIP_S from `start_hint` (or the start of the media).
@@ -71,14 +75,15 @@ pub fn default_range(duration: f64, start_hint: f64) -> Range {
     let duration = finite(duration).max(0.0);
     let len = DEFAULT_CLIP_S.min(duration);
     let s = finite(start_hint).clamp(0.0, duration - len);
-    Range { start: round_ms(s), end: round_ms(s + len) }
+    finish(s, s + len, duration)
 }
 
 /// Start of the loudest `window_s`-long stretch, from waveform peaks spread evenly over `duration`.
 pub fn loudest_start(peaks: &[f32], duration: f64, window_s: f64) -> f64 {
-    if peaks.is_empty() || duration <= 0.0 || window_s >= duration {
+    if peaks.is_empty() || !duration.is_finite() || !window_s.is_finite() || duration <= 0.0 || window_s >= duration {
         return 0.0;
     }
+    let (duration, window_s) = (duration.min(MAX_TIME_S), window_s.clamp(0.0, MAX_TIME_S));
     let per = duration / peaks.len() as f64;
     let w = ((window_s / per).round() as usize).clamp(1, peaks.len());
     let mut sum: f64 = peaks[..w].iter().map(|p| (*p as f64).powi(2)).sum();
@@ -91,6 +96,25 @@ pub fn loudest_start(peaks: &[f32], duration: f64, window_s: f64) -> f64 {
         }
     }
     round_ms((best_i as f64 * per).min(duration - window_s).max(0.0))
+}
+
+/// Rounds to milliseconds without leaving [0, duration]. NaN/infinite inputs were already
+/// mapped to 0 by `finite` (decision: clamp, never Err, because the selector calls this on every
+/// drag and JNI can hand over NaN from an unprepared player). Media shorter than 1 ms (or of
+/// unknown/negative/NaN duration) has nothing to select: the result is the empty range 0..0, the
+/// only case where start < end does not hold.
+fn finish(s: f64, e: f64, duration: f64) -> Range {
+    if duration < 0.001 {
+        return Range { start: 0.0, end: 0.0 };
+    }
+    let start = round_ms(s).clamp(0.0, duration);
+    let end = round_ms(e).clamp(0.0, duration);
+    if end > start {
+        Range { start, end }
+    } else {
+        // Rounding made them equal: keep a valid non-empty range.
+        Range { start: (end - 0.001).max(0.0).min(duration - 0.0005), end: end.max(0.0005) }
+    }
 }
 
 fn round_ms(x: f64) -> f64 {
@@ -159,5 +183,79 @@ mod tests {
         let s = loudest_start(&p, 10.0, 1.0);
         assert!((s - 6.0).abs() < 0.11, "{s}");
         assert_eq!(loudest_start(&p, 10.0, 20.0), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Any f64 a JNI caller could send, including NaN and the infinities.
+    fn any_f64() -> impl Strategy<Value = f64> {
+        prop_oneof![
+            Just(f64::NAN),
+            Just(f64::INFINITY),
+            Just(f64::NEG_INFINITY),
+            Just(0.0),
+            Just(-0.0),
+            Just(f64::MAX),
+            Just(f64::MIN),
+            Just(f64::MIN_POSITIVE),
+            -100.0f64..100_000.0,
+            any::<f64>(),
+        ]
+    }
+
+    fn handle() -> impl Strategy<Value = Handle> {
+        prop_oneof![Just(Handle::Start), Just(Handle::End), Just(Handle::Move)]
+    }
+
+    fn check(r: Range, duration: f64) {
+        assert!(r.start.is_finite() && r.end.is_finite(), "{r:?}");
+        let d = if duration.is_finite() { duration.max(0.0) } else { 0.0 };
+        if d >= 0.001 {
+            assert!(r.start >= 0.0 && r.start < r.end && r.end <= d, "{r:?} in {d}");
+            assert!(r.end - r.start <= MAX_CLIP_S + 1e-9, "{r:?}");
+            assert!(r.end - r.start >= MIN_CLIP_S.min(d) - 1e-3, "{r:?} in {d}");
+        } else {
+            // Nothing to select in empty or unknown media (NaN/inf/negative duration): empty range.
+            assert_eq!(r, Range { start: 0.0, end: 0.0 });
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4000))]
+
+        #[test]
+        fn adjust_always_valid(s in any_f64(), e in any_f64(), d in any_f64(), h in handle()) {
+            check(adjust(s, e, d, h), d);
+        }
+
+        #[test]
+        fn adjust_is_idempotent(s in -10.0f64..200.0, e in -10.0f64..200.0, d in 0.01f64..200.0, h in handle()) {
+            let r = adjust(s, e, d, h);
+            let r2 = adjust(r.start, r.end, d, h);
+            prop_assert!((r.start - r2.start).abs() < 2e-3 && (r.end - r2.end).abs() < 2e-3, "{:?} {:?}", r, r2);
+        }
+
+        #[test]
+        fn default_range_always_valid(d in any_f64(), hint in any_f64()) {
+            let r = default_range(d, hint);
+            check(r, d);
+            if d.is_finite() && d >= 0.001 {
+                prop_assert!(r.end - r.start <= DEFAULT_CLIP_S + 1e-9);
+            }
+        }
+
+        #[test]
+        fn loudest_start_in_bounds(
+            peaks in proptest::collection::vec(prop_oneof![Just(f32::NAN), Just(f32::INFINITY), -2.0f32..2.0], 0..200),
+            d in any_f64(),
+            w in any_f64(),
+        ) {
+            let s = loudest_start(&peaks, d, w);
+            prop_assert!(s.is_finite() && s >= 0.0, "{s}");
+        }
     }
 }
