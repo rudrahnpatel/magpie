@@ -79,4 +79,20 @@ class PureLogicTest {
         assertEquals("audio/ogg", StickerContentProvider.soundMime("a.opus"))
         assertEquals("audio/mp4", StickerContentProvider.soundMime("a.m4a"))
     }
+
+    /** Auto picks the smoothest fps whose fitted quality meets its floor (50 above 16 fps, 40 above 9). */
+    @Test
+    fun autoUsesQualityFloorPerFps() {
+        val a = app.share2stik.media.AnimatedSticker
+        assertEquals(50, a.qFloor(25)); assertEquals(50, a.qFloor(20)); assertEquals(40, a.qFloor(15)); assertEquals(40, a.qFloor(10))
+        assertEquals(485 * 1024, a.TARGET) // 0.97 x 500 KB
+        // Bytes per frame = 100 x q at every detail: 5 s fits q37 at 25 fps, q47 at 20 fps, q63 at 15 fps.
+        val bpf = listOf(512, 384, 192).flatMap { d -> listOf(75, 45, 5).map { q -> (d to q) to 100.0 * q } }.toMap()
+        val m = app.share2stik.media.AnimatedSticker.Model("t", bpf)
+        assertEquals(30, a.ladder[m.pick(25, 5.0)!!].q)
+        assertEquals(40, a.ladder[m.pick(20, 5.0)!!].q)
+        assertEquals(2, m.autoStop(5.0)) // 15 fps at q60, not 20 fps at q40
+        // A short clip fits q75 at 25 fps.
+        assertEquals(0, m.autoStop(1.0))
+    }
 }

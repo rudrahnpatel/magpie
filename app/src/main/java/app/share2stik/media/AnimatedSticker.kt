@@ -31,8 +31,8 @@ object AnimatedSticker {
     /** Smooth (0) … Sharp (4). Never below 10 fps: slower looks like a slideshow. */
     val FPS_STOPS = listOf(25, 20, 15, 12, 10)
     const val MAX_BYTES = 500 * 1024
-    /** Aim under the limit: predictions are not exact. */
-    private const val TARGET = 480 * 1024
+    /** Aim just under the limit (sticker-convert / lolocomotive use 0.97 × max); a real file over it steps down. */
+    const val TARGET = (MAX_BYTES * 97L / 100).toInt()
     private const val SAFETY = 1.05
     /** The sample: three short pieces spread over the clip (one busy second in the middle misled it 2×). */
     private const val PIECE_S = 0.4
@@ -104,6 +104,14 @@ object AnimatedSticker {
         "Too long for $fps fps even with the softest picture"
     )
 
+    /** Auto's quality floor per fps: q ≥ 50 above 16 fps, ≥ 40 above 9, ≥ 25 above 6. */
+    fun qFloor(fps: Int) = when {
+        fps > 16 -> 50
+        fps > 9 -> 40
+        fps > 6 -> 25
+        else -> 0
+    }
+
     fun frames(lengthS: Double, fps: Int) = max(1, floor(lengthS * fps + 1e-6).toInt())
 
     // ---------- Size model ----------
@@ -137,12 +145,13 @@ object AnimatedSticker {
             (from..ladder.lastIndex).firstOrNull { predict(ladder[it], fps, lengthS) <= TARGET }
 
         /**
-         * Smoothest stop with a good picture (q ≥ 40, detail ≥ 384); else the smoothest whose
-         * picture isn't soft; else 10 fps (the sharpest the clip can be).
+         * Smoothest stop whose fitted quality meets that fps's floor ([qFloor], lolocomotive's
+         * rule: below it, fewer frames look better than more blurry ones); else the smoothest
+         * whose picture isn't soft; else 10 fps (the sharpest the clip can be).
          */
         fun autoStop(lengthS: Double): Int {
             fun rung(i: Int) = pick(FPS_STOPS[i], lengthS)
-            return FPS_STOPS.indices.firstOrNull { i -> rung(i)?.let { ladder[it].q >= 40 && ladder[it].detail >= 384 } == true }
+            return FPS_STOPS.indices.firstOrNull { i -> rung(i)?.let { ladder[it].q >= qFloor(FPS_STOPS[i]) } == true }
                 ?: FPS_STOPS.indices.firstOrNull { i -> rung(i)?.let { it < SOFT } == true }
                 ?: FPS_STOPS.lastIndex
         }

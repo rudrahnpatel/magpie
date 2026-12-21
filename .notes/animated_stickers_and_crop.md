@@ -6,7 +6,7 @@
   same range's sound. "Still" (one frame) stays as a segmented option.
 - A **Smooth ↔ Sharp** slider picks the frame rate (25/20/15/12/10 fps, never lower); for that fps
   the app finds the best picture that fits WhatsApp's 500 KB. Default "Auto" (Smooth end): the
-  smoothest fps that still fits at detail ≥384 and q40. The result shows under the preview
+  smoothest fps whose fitted quality meets that fps's floor (q50 above 16 fps, q40 above 9). The result shows under the preview
   ("12 fps · detail 384 · q45 · 402 KB ✓") and is stored per sticker (`encode` in packs.json).
   All five stops are encoded in the background, so moving the slider swaps instantly.
 - **Crop box** on the video: drag, pinch, dimmed outside, shape chips 1:1 · 16:9 · 4:3 · 3:4 ·
@@ -56,7 +56,8 @@ flowchart LR
   1.05 × correction. Bytes per frame barely depend on fps, so one model serves all five stops.
   After each real encode the model learns `correction = real / predicted`.
 - **Picking a rung** for an fps: the first in a picture-first ladder (detail 512/448 at q≥40
-  before anything at q<30) predicted ≤480 KB. Below q25 / detail 320 are "soft" rungs (down to
+  before anything at q<30) predicted ≤ 0.97 × 500 KB (485 KB; was 480 KB; a real file over 500 KB
+  still steps down). Below q25 / detail 320 are "soft" rungs (down to
   detail 192, q5) used only when nothing else fits. **It never refuses on a prediction**: if
   nothing is predicted to fit, the softest rung is tried for real; if the real file is over
   500 KB it steps down. A soft picture gets a neutral note ("Soft picture at 25 fps; a lower fps
@@ -64,8 +65,10 @@ flowchart LR
   uses the next lower fps and says so. (An earlier version refused below q25 / detail 320 and
   showed a red "can't fit" for a 5 s 1:1 clip at 25 fps; the user rightly expected it to
   compress instead.)
-- **Auto** (Smooth end, the default): the highest fps whose rung has q≥40 and detail≥384, else
-  the highest fps that fits at all.
+- **Auto** (Smooth end, the default): the highest fps whose fitted q meets its floor
+  (`AnimatedSticker.qFloor`: q≥50 above 16 fps, ≥40 above 9, ≥25 above 6; lolocomotive/stickers'
+  rule, since below it fewer frames look better than more blurry ones), else the highest fps
+  that isn't soft, else 10 fps. Manual slider stops still never refuse.
 - **Variants** (`MainViewModel.scheduleAnim`): after the range/crop settles, encode every stop,
   nearest to the chosen stop first, one ffmpeg at a time. The slider never starts ffmpeg: a
   finished stop shows at once (✓ under the stop), otherwise the model's estimate ("≈ 470 KB
@@ -79,12 +82,19 @@ flowchart LR
   (4, 3 instead of 5): distinct files of the same size at any quality, and no lip-sync drift
   (shifting the picture but copying the sound put them out of sync; lowering q failed for
   stickers already at the softest quality).
-- **Auto** tiers: good picture (q≥40, detail≥384) → not soft → 10 fps. Without the middle tier
+- **Auto** tiers: quality floor per fps → not soft → 10 fps (the first tier was q≥40 and
+  detail≥384 for every fps until the research into sticker-convert / lolocomotive). Without the middle tier
   the soft rungs made Auto pick 25 fps at detail 192 / q5 for busy clips.
 - The proxy runner never throws into the app: a failed chunk is remembered and encodes waiting
   for it fail with a message; Save stops the runner before deleting the job folder.
 - libwebp `-compression_level 6` (method 6) was measured: over 3 minutes of CPU for 120 frames and
   not finished, versus ~5 s at 3/4, for ~2 % smaller files. Final encodes use 4, probes 3.
+- **No `exact`**: the bundled ffmpeg's `libwebp_anim` exposes only `lossless`, `preset`,
+  `cr_threshold`, `cr_size` and `quality` (checked with `-h encoder=libwebp_anim` on the phone),
+  so libwebp's `exact` (keep RGB under transparent pixels) can't be set; transparent areas come
+  from `pad … color=black@0`, which is already clean. `cr_threshold`/`cr_size` (conditional
+  replenishment: reuse unchanged 16 px blocks from the previous frame) is ffmpeg's own
+  block-delta knob and hasn't been measured yet.
 - Validators (`core/src/validate.rs`): 512×512 canvas, animation flag, ≤500 KB, ≥2 frames, every
   frame ≥8 ms, total ≤10 000 ms, first frame at 0,0 covering 512×512.
 
