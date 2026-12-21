@@ -154,7 +154,7 @@ object BackgroundRemover {
         return withContext(Dispatchers.Default) {
             val alpha = MaskOps.alphaFromConfidence(conf)
             val cov = MaskOps.coverage(alpha)
-            val box = MaskOps.bounds(alpha, w, h)
+            val box = MaskOps.robustBounds(alpha, w, h)
             if (box == null || cov < MIN_COVERAGE) throw NoSubjectException()
             log?.add("cutout", "subject covers ${(cov * 100).roundToInt()} % of the crop, box ${box.joinToString(",")}")
 
@@ -167,12 +167,12 @@ object BackgroundRemover {
             }
             val subject = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
 
-            // Fit its bounding box onto the canvas, leaving room for the outline.
+            // Scale its box up until it touches the canvas edges (outline + 2 px left), and let a side
+            // cut by the crop (a bust's bottom) sit flush on the canvas edge with no outline there.
             val side = StickerImage.SIDE
-            val margin = (OUTLINE + 4).roundToInt()
-            val bw = box[2] - box[0]
-            val bh = box[3] - box[1]
-            val (dl, dt, dw, dh) = MaskOps.fit(bw, bh, side, margin).toList()
+            val cut = MaskOps.cutSides(floatArrayOf(box[0].toFloat(), box[1].toFloat(), box[2].toFloat(), box[3].toFloat()), floatArrayOf(0f, 0f, w.toFloat(), h.toFloat()))
+            val (dl, dt, dw, dh) = MaskOps.layout((box[2] - box[0]).toFloat(), (box[3] - box[1]).toFloat(), side, OUTLINE.roundToInt(), cut).toList()
+            log?.add("cutout", "placed ${dw}x$dh at $dl,$dt, cut by the crop: ${cut.joinToString()}")
             val canvas = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
             Canvas(canvas).drawBitmap(subject, Rect(box[0], box[1], box[2], box[3]), Rect(dl, dt, dl + dw, dt + dh), Paint(Paint.FILTER_BITMAP_FLAG))
 

@@ -18,8 +18,13 @@ import kotlin.math.roundToInt
  * frames). The region is fixed for the clip: probes of the size model use shorter pieces of the
  * same clip and must show the same picture.
  */
-data class Cutout(val masks: MaskCache.Masks, val region: RectF) : AnimatedSticker.PictureEncoder {
-    override val key: String get() = "cut|${masks.model}|${region.left},${region.top},${region.right},${region.bottom}"
+data class Cutout(
+    val masks: MaskCache.Masks,
+    val region: RectF,
+    /** Sides (left, top, right, bottom) where the crop cuts the subject: flush on the canvas, no outline. */
+    val cut: List<Boolean> = listOf(false, false, false, false),
+) : AnimatedSticker.PictureEncoder {
+    override val key: String get() = "cut|${masks.model}|${region.left},${region.top},${region.right},${region.bottom}|$cut"
 
     override suspend fun encode(
         ctx: Context, job: AnimatedSticker.Job, fps: Int, rung: AnimatedSticker.Rung, frames: Int,
@@ -48,19 +53,18 @@ data class Cutout(val masks: MaskCache.Masks, val region: RectF) : AnimatedStick
  * Temporal smoothing comes from the Person model's STREAM_MODE and the `framerate` blend.
  */
 object CutoutEncode {
-    /** Extra room around the subject's box (fraction of its size) so soft edges aren't cut. */
-    private const val BOX_PAD = 0.04f
-
-    /** The sticker's region for this clip and crop, or null when no subject is found in it. */
-    fun region(masks: MaskCache.Masks, crop: Crop, size: VideoSize, startS: Double, lengthS: Double): RectF? {
+    /**
+     * The sticker's region for this clip and crop (the subject's box over the clip, specks
+     * ignored, inside the crop) and which of its sides the crop cuts; null when no subject is
+     * found. No padding: the box is what gets scaled up to touch the canvas edges.
+     */
+    fun region(masks: MaskCache.Masks, crop: Crop, size: VideoSize, startS: Double, lengthS: Double): Pair<RectF, List<Boolean>>? {
         val box = masks.unionBox(startS, lengthS) ?: return null
-        val px = box.width() * BOX_PAD
-        val py = box.height() * BOX_PAD
-        box.inset(-px, -py)
         val c = crop.norm(size.width, size.height)
+        val cut = MaskOps.cutSides(floatArrayOf(box.left, box.top, box.right, box.bottom), floatArrayOf(c.left, c.top, c.right, c.bottom))
         if (!box.intersect(c)) return null
         if (box.width() * box.height() < 0.001f) return null
-        return box
+        return box to cut.toList()
     }
 
     /** Even pixel rect of a normalised [r] in a [w] x [h] frame, at least 2x2, inside the frame. */
@@ -88,7 +92,7 @@ object CutoutEncode {
         val vpx = pixels(cut.region, job.proxy.width, job.proxy.height)
         val mpx = pixels(cut.region, cut.masks.width, cut.masks.height)
         val o = outlinePx(side)
-        val place = placement(vpx.width(), vpx.height(), side, o)
+        val place = MaskOps.layout(vpx.width().toFloat(), vpx.height().toFloat(), side, o, cut.cut.toBooleanArray(), even = true)
         val cw = place[2]
         val ch = place[3]
         val down = if (rung.detail < side) {
@@ -127,17 +131,6 @@ object CutoutEncode {
             log, low = true, cpuMs = cpu,
         )
         return out.length()
-    }
-
-    /**
-     * Where the subject's box ([bw] x [bh] px) goes on the [side] canvas: (x, y, w, h), even
-     * sizes, leaving room for the [outline] ring plus a little on every side.
-     */
-    fun placement(bw: Int, bh: Int, side: Int, outline: Int): IntArray {
-        val f = MaskOps.fit(bw, bh, side, outline + 4)
-        fun even(v: Int) = max(2, v / 2 * 2)
-        val w = even(f[2]); val h = even(f[3])
-        return intArrayOf((side - w) / 2, (side - h) / 2, w, h)
     }
 
     private fun writeBlink(f: File, alpha: Int) {

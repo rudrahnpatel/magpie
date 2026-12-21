@@ -530,7 +530,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 job
             } else {
                 note(null)
-                job.copy(picture = Cutout(masks, region))
+                log?.add("cutout", "subject box ${region.first.toShortString()} of the frame, cut by the crop on ${
+                    listOf("left", "top", "right", "bottom").filterIndexed { i, _ -> region.second[i] }.ifEmpty { listOf("no side") }.joinToString()}")
+                job.copy(picture = Cutout(masks, region.first, region.second))
             }
         } catch (e: CancellationException) {
             _editor.update { if (it is Editor.Ready) it.copy(cutProgress = null) else it }

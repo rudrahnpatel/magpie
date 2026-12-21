@@ -114,4 +114,52 @@ class MaskOpsTest {
         assertEquals(0xFF, out[3] and 0xFF)
         assertTrue(((out[3] shr 16) and 0xFF) in 125..130)
     }
+
+    @Test
+    fun robustBoundsIgnoresSpecks() {
+        val w = 100; val h = 100
+        val a = FloatArray(w * h)
+        for (y in 40 until 100) for (x in 30 until 70) a[y * w + x] = 1f // the subject, cut at the bottom
+        a[2 * w + 2] = 1f // a stray confident pixel
+        for (y in 5 until 8) for (x in 90 until 93) a[y * w + x] = 0.9f // a 9 px speck (< 0.5 % of 10 000)
+        assertArrayEquals(intArrayOf(2, 2, 93, 100), MaskOps.bounds(a, w, h))
+        assertArrayEquals(intArrayOf(30, 40, 70, 100), MaskOps.robustBounds(a, w, h))
+        assertEquals(null, MaskOps.robustBounds(FloatArray(w * h).also { it[0] = 1f }, w, h))
+    }
+
+    @Test
+    fun cutSidesFollowTheCrop() {
+        val crop = floatArrayOf(0f, 0f, 1f, 1f)
+        // A bust: subject reaches the bottom of the frame, not the other edges.
+        assertArrayEquals(booleanArrayOf(false, false, false, true), MaskOps.cutSides(floatArrayOf(0.3f, 0.4f, 0.7f, 0.995f), crop))
+        // Inside the crop on every side.
+        assertArrayEquals(booleanArrayOf(false, false, false, false), MaskOps.cutSides(floatArrayOf(0.1f, 0.1f, 0.9f, 0.9f), crop))
+        // Wider than a centred crop: cut left and right.
+        assertArrayEquals(booleanArrayOf(true, false, true, false), MaskOps.cutSides(floatArrayOf(0.1f, 0.3f, 0.9f, 0.6f), floatArrayOf(0.2f, 0.2f, 0.8f, 0.8f)))
+    }
+
+    @Test
+    fun layoutTouchesTheCanvasEdges() {
+        val none = booleanArrayOf(false, false, false, false)
+        val o = 8
+        // Uncut, wide subject: long axis = 512 - 2 x (outline + 2) = 492, centred.
+        assertArrayEquals(intArrayOf(10, 133, 492, 246), MaskOps.layout(200f, 100f, 512, o, none))
+        // Uncut, tall subject: height 492.
+        val tall = MaskOps.layout(100f, 200f, 512, o, none)
+        assertEquals(492, tall[3]); assertEquals(10, tall[1])
+        // A bust cut at the bottom: top keeps outline room, bottom sits flush at 512.
+        val bust = MaskOps.layout(40f, 60f, 512, o, booleanArrayOf(false, false, false, true))
+        assertEquals(10, bust[1])
+        assertEquals(512, bust[1] + bust[3])
+        assertTrue(kotlin.math.abs((512 - bust[2]) / 2 - bust[0]) <= 1)
+        // A wide bust cut at the bottom fills the width instead and still sits on the bottom edge.
+        val wide = MaskOps.layout(300f, 100f, 512, o, booleanArrayOf(false, false, false, true))
+        assertEquals(492, wide[2]); assertEquals(512, wide[1] + wide[3])
+        // Cut on both sides: flush on both.
+        val both = MaskOps.layout(300f, 100f, 512, o, booleanArrayOf(true, false, true, false))
+        assertEquals(0, both[0]); assertEquals(512, both[2])
+        // Even sizes for ffmpeg stay inside the canvas.
+        val e = MaskOps.layout(41f, 61f, 512, o, booleanArrayOf(false, false, false, true), even = true)
+        assertEquals(0, e[2] % 2); assertEquals(0, e[3] % 2); assertEquals(512, e[1] + e[3])
+    }
 }

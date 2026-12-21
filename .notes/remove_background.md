@@ -64,9 +64,20 @@ region), so a different cut-out gets its own size model.
 - If the cut-out graph fails in ffmpeg (not for size), `MainViewModel.cutoutOrPlain` re-runs
   with the plain job and the switch row says "Cut-out encode failed".
 
-- **Region**: the union of the per-frame subject boxes over the whole clip, padded by 4 % and
-  intersected with the user's crop. Using one box for the clip keeps the subject from jumping
-  between frames. It is fitted into `side − 2·(outline + 2)` on the 512 canvas.
+- **Region**: the union of the per-frame subject boxes over the whole clip, intersected with
+  the user's crop. Using one box for the clip keeps the subject from jumping between frames.
+  Each frame's box ignores specks (`MaskOps.robustBounds`: 4-connected components under 0.5 %
+  of the mask are dropped), so one stray confident pixel can't inflate it. No padding.
+- **Fit (fills the canvas)**: `MaskOps.layout` scales the box up until it touches the canvas on
+  its long axis, leaving only outline + 2 px (10 px at 512) on uncut sides. A side where the
+  subject reaches the crop's edge (within 1.5 %; `MaskOps.cutSides`), like a bust cut flat at
+  the bottom, gets no room and sits flush on that canvas edge, so the outline (drawn on the 512
+  canvas) runs off the canvas there instead of tracing the cut. Same rule for still cut-outs.
+  Before this, the box was padded 4 % and fitted inside 12+ px on every side, and in WhatsApp
+  a cut-out bust looked clearly smaller than the old full-square stickers. sticker-convert's
+  WhatsApp preset uses 0 % padding for the same reason (WhatsApp shows the whole 512 canvas in
+  a fixed bubble, so every transparent pixel of margin shrinks the sticker); 16 px is Signal's
+  rule, not WhatsApp's.
 - **Filter graph**, all in the bundled ffmpeg. Every filter used here was checked to be present
   in its `libavfilter`, and the PGM decoder in its `libavcodec`:
 
@@ -97,9 +108,9 @@ flowchart LR
 
 - `Editor.Ready`: `removeBg`, `cutoutNote`, `cutModel`, `cutProgress`.
 - `MainViewModel.animJobFor()` runs `MaskCache.ensure` and the region, and returns the plain job
-  with a note on "no subject" or any failure. `encodeAnimated()` retries without the cut-out if
-  the cut-out encode fails in ffmpeg (but not on TooBig). Quick-add fillers (the clip shifted
-  ±0.3…0.9 s) segment their extra frames too.
+  with a note on "no subject" or any failure. `cutoutOrPlain()` retries without the cut-out if
+  the cut-out encode fails in ffmpeg (but not on TooBig). Quick-add fillers are main's: the same
+  clip with a different blink-pixel alpha (passed to the picture encoder as `variant`).
 - `animKey` includes the cut-out, so the live preview re-encodes when the switch or the model
   changes. A crop change re-encodes from the cached masks with no new segmentation.
 - `ui/RemoveBgRow.kt` holds the switch, the model chips (animated only), and the
@@ -162,7 +173,7 @@ The still path does this:
 - Whether the phone's ffmpeg build runs the graph. A failure falls back to the plain encode
   with "Cut-out encode failed".
 - Mask quality on real footage. "Any subject" runs at 360×640, below ML Kit's recommended
-  512 px. One stray confident pixel can inflate the union box. The video and mask crop
+  512 px. The video and mask crop
   rectangles are rounded separately, so they can be off by a pixel.
 - Any subject has no temporal smoothing beyond the `framerate` blend. A centred 1-2-1 average
   done in Kotlin would be the next step if it flickers.

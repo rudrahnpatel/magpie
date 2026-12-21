@@ -190,7 +190,7 @@ object MaskCache {
         val tmp = File(masks.dir, "tmp_$k.pgm")
         tmp.writeBytes(bytes)
         tmp.renameTo(masks.file(k))
-        val box = MaskOps.bounds(conf, w, h)?.let { RectF(it[0].toFloat() / w, it[1].toFloat() / h, it[2].toFloat() / w, it[3].toFloat() / h) }
+        val box = MaskOps.robustBounds(conf, w, h)?.let { RectF(it[0].toFloat() / w, it[1].toFloat() / h, it[2].toFloat() / w, it[3].toFloat() / h) }
         synchronized(masks.boxes) { masks.boxes[k] = box }
     }
 

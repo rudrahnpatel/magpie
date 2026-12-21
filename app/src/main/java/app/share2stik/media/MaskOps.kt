@@ -40,6 +40,88 @@ object MaskOps {
         return if (r < 0) null else intArrayOf(l, t, r + 1, b + 1)
     }
 
+    /** Specks below this share of the mask are ignored when measuring the subject's box. */
+    const val SPECK = 0.005f
+    /** Room between the outline and an uncut canvas edge, px. sticker-convert's WhatsApp preset uses 0 margin. */
+    const val EDGE_GAP = 2
+    /** A box side this close to the crop's edge (fraction of the crop) counts as cut by it. */
+    const val CUT_TOL = 0.015f
+
+    /**
+     * Like [bounds], but ignores stray specks: 4-connected components of pixels >= [threshold]
+     * smaller than [minFrac] of the whole mask don't count. Null if nothing is left.
+     */
+    fun robustBounds(alpha: FloatArray, w: Int, h: Int, threshold: Float = 0.5f, minFrac: Float = SPECK): IntArray? {
+        val minPx = max(1, (w.toLong() * h * minFrac).roundToInt())
+        val seen = BooleanArray(w * h)
+        val stack = IntArray(w * h)
+        var l = w; var t = h; var r = -1; var b = -1
+        for (start in 0 until w * h) {
+            if (seen[start] || alpha[start] < threshold) continue
+            var sp = 0
+            stack[sp++] = start
+            seen[start] = true
+            var n = 0
+            var cl = w; var ct = h; var cr = -1; var cb = -1
+            while (sp > 0) {
+                val i = stack[--sp]
+                n++
+                val x = i % w
+                val y = i / w
+                if (x < cl) cl = x; if (x > cr) cr = x; if (y < ct) ct = y; if (y > cb) cb = y
+                fun push(j: Int) { if (!seen[j] && alpha[j] >= threshold) { seen[j] = true; stack[sp++] = j } }
+                if (x > 0) push(i - 1)
+                if (x < w - 1) push(i + 1)
+                if (y > 0) push(i - w)
+                if (y < h - 1) push(i + w)
+            }
+            if (n < minPx) continue
+            if (cl < l) l = cl; if (cr > r) r = cr; if (ct < t) t = ct; if (cb > b) b = cb
+        }
+        return if (r < 0) null else intArrayOf(l, t, r + 1, b + 1)
+    }
+
+    /**
+     * Which sides of the subject's [box] (left, top, right, bottom) are cut by the [crop] (same
+     * units): the box reaches within [CUT_TOL] of that crop edge. A bust cut flat at the bottom
+     * of the frame is cut at the bottom.
+     */
+    fun cutSides(box: FloatArray, crop: FloatArray, tol: Float = CUT_TOL): BooleanArray {
+        val tx = (crop[2] - crop[0]) * tol
+        val ty = (crop[3] - crop[1]) * tol
+        return booleanArrayOf(box[0] <= crop[0] + tx, box[1] <= crop[1] + ty, box[2] >= crop[2] - tx, box[3] >= crop[3] - ty)
+    }
+
+    /**
+     * Where the subject's [bw] x [bh] box goes on the [side] canvas: (x, y, w, h). It is scaled
+     * up until it touches the canvas on its long axis, leaving only [outline] + [gap] px on
+     * uncut sides. A side cut by the crop ([cut]: left, top, right, bottom) gets no room and
+     * sits flush on that canvas edge, so there is no outline along the cut. [even] rounds the
+     * size to even numbers (ffmpeg).
+     */
+    fun layout(bw: Float, bh: Float, side: Int, outline: Int, cut: BooleanArray, gap: Int = EDGE_GAP, even: Boolean = false): IntArray {
+        val room = outline + gap
+        val ml = if (cut[0]) 0 else room
+        val mt = if (cut[1]) 0 else room
+        val mr = if (cut[2]) 0 else room
+        val mb = if (cut[3]) 0 else room
+        val aw = (side - ml - mr).coerceAtLeast(2)
+        val ah = (side - mt - mb).coerceAtLeast(2)
+        val k = min(aw / bw, ah / bh)
+        fun size(v: Float, cap: Int): Int {
+            val n = if (even) (v / 2).toInt() * 2 else v.roundToInt()
+            return n.coerceIn(if (even) 2 else 1, cap)
+        }
+        val w = size(bw * k, aw)
+        val h = size(bh * k, ah)
+        fun pos(cutLo: Boolean, cutHi: Boolean, lo: Int, avail: Int, len: Int) = when {
+            cutLo && !cutHi -> 0
+            cutHi && !cutLo -> side - len
+            else -> lo + (avail - len) / 2
+        }
+        return intArrayOf(pos(cut[0], cut[2], ml, aw, w), pos(cut[1], cut[3], mt, ah, h), w, h)
+    }
+
     /**
      * Where a [bw] x [bh] box goes on a [side]-px square canvas so it fits inside [margin] px on
      * every side, keeping its shape and centred: (left, top, width, height), rounded.
