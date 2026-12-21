@@ -25,15 +25,16 @@ looping **animated sticker** with the clip's sound (or a still one).
      still full size) and the quality, never the size on screen. "Auto" (the Smooth end) picks
      the smoothest frame rate that still looks good. All five stops are encoded in the
      background, so moving the slider swaps instantly (✓ marks the finished ones); until a stop
-     is done its label shows an estimate ("≈ 470 KB est."). If a stop can't fit, the app says to
-     shorten the clip or pick a lower fps; "lower fps or a shorter clip = sharper".
+     is done its label shows an estimate ("≈ 470 KB est."). It always compresses to fit: a long
+     busy clip at a high fps just gets a softer picture, with a quiet note that a lower fps is
+     sharper. Only if even the softest picture can't fit does it save at a lower fps, and say so.
    - *Still*: one frame (slider), 512×512 static WebP ≤100 KB.
 4. **Make sticker** encodes the clip as mono Opus (32 kbps, loudness-normalised) and saves the
    sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
    new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
 5. **Add to WhatsApp** sends the pack to WhatsApp. A pack needs at least 3 stickers:
    - **Quick add** (on by default for a pack with fewer than 3) fills the gap with "filler"
-     copies of the new sound (still: nearby frames; animated: the same clip at slightly lower quality), so you can add it right away and then, in
+     copies of the new sound (still: nearby frames; animated: the same clip, made distinct by an invisible pixel), so you can add it right away and then, in
      WhatsApp, long-press the sticker → *Add to favourites*. Real stickers you add later replace
      the fillers one by one.
    - Or keep adding sounds; until a pack has 3, the button stays off with a note.

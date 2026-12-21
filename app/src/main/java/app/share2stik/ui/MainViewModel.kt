@@ -630,6 +630,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 log.add("job", "saved to pack ${result.pack.name}: ${result.pack.stickers.size} stickers · ${log.timingSummary()}")
                 log.save(ctx)
                 createdPack = null // it has a sticker now
+                proxy?.stop() // it writes into the job folder
                 withContext(Dispatchers.IO) { work.deleteRecursively() }
                 notifyWhatsApp()
                 refresh()
@@ -672,7 +673,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val f = File(dir, "variant_${out.size}.webp")
                 val ok = AnimatedSticker.remake(ctx, job, anim, step, f, File(dir, "anim"), log)
                 val h = if (ok) f.readBytes().contentHashCode() else 0
-                if (ok && seen.add(h) && h != anim.file.readBytes().contentHashCode()) out += f else f.delete()
+                if (ok && seen.add(h)) out += f else f.delete()
             }
             return out
         }

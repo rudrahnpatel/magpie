@@ -130,11 +130,14 @@ object AnimatedSticker {
         fun pick(fps: Int, lengthS: Double, from: Int = 0): Int? =
             (from..ladder.lastIndex).firstOrNull { predict(ladder[it], fps, lengthS) <= TARGET }
 
-        /** Smoothest stop that still gets a good picture (q ≥ 40, detail ≥ 384), else the smoothest that fits. */
+        /**
+         * Smoothest stop with a good picture (q ≥ 40, detail ≥ 384); else the smoothest whose
+         * picture isn't soft; else 10 fps (the sharpest the clip can be).
+         */
         fun autoStop(lengthS: Double): Int {
-            fun good(i: Int) = pick(FPS_STOPS[i], lengthS)?.let { ladder[it].q >= 40 && ladder[it].detail >= 384 } == true
-            return FPS_STOPS.indices.firstOrNull(::good)
-                ?: FPS_STOPS.indices.firstOrNull { pick(FPS_STOPS[it], lengthS) != null }
+            fun rung(i: Int) = pick(FPS_STOPS[i], lengthS)
+            return FPS_STOPS.indices.firstOrNull { i -> rung(i)?.let { ladder[it].q >= 40 && ladder[it].detail >= 384 } == true }
+                ?: FPS_STOPS.indices.firstOrNull { i -> rung(i)?.let { it < SOFT } == true }
                 ?: FPS_STOPS.lastIndex
         }
 
@@ -215,7 +218,7 @@ object AnimatedSticker {
      * so the animation never runs past the sound. A near-invisible corner pixel blinks between
      * two alphas so a still video still gives ≥2 distinct frames (libwebp merges equal ones).
      */
-    suspend fun encode(ctx: Context, job: Job, fps: Int, rung: Rung, out: File, work: File, log: JobLog?, cpu: LongArray? = null): Long {
+    suspend fun encode(ctx: Context, job: Job, fps: Int, rung: Rung, out: File, work: File, log: JobLog?, cpu: LongArray? = null, variant: Int = 0): Long {
         work.mkdirs()
         job.picture?.let {
             await(job)
@@ -224,8 +227,9 @@ object AnimatedSticker {
         val sz = "${job.content.first}x${job.content.second}"
         val mask = File(work, "mask_$sz.png")
         val overlay = File(work, "overlay_$sz.png")
-        val blink = File(work, "blink_$sz.png")
-        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink) }
+        // Quick-add fillers differ only in the blink pixel's alpha: distinct files, same picture and size.
+        val blink = File(work, "blink_${sz}_$variant.png")
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, blinkAlpha = 5 - variant) }
         val (dw, dh) = StickerImage.contentSize(job.ratio, rung.detail)
         val down = if (dw < cw) "scale=$dw:$dh:flags=lanczos,scale=$cw:$ch:flags=bicubic" else "scale=$cw:$ch:flags=lanczos"
         val n = frames(job.lengthS, fps)
@@ -267,7 +271,7 @@ object AnimatedSticker {
                 fps, rung.detail, rung.q, bytes / 1024, predicted / 1024, (System.nanoTime() - t0) / 1e9, cpu[0] / 1000.0))
             if (bytes <= MAX_BYTES) {
                 val info = Core.checkSticker(out.absolutePath, animated = true)
-                checkFills(out, job.content)
+                if (job.picture == null) checkFills(out, job.content) // a cut-out is shaped by its subject
                 log?.add("check", "animated sticker ok: $info")
                 return Result(out, fps, rung, bytes, info.optInt("frame_count"), info.optLong("duration_ms"), cpu[0])
             }
@@ -307,10 +311,12 @@ object AnimatedSticker {
         }
     }
 
-    /** Quick-add fillers: the same clip and sound, a couple of quality steps apart (distinct files). */
+    /**
+     * Quick-add fillers: the same clip, sound and settings, with a different blink-pixel alpha
+     * ([step] 1..3), so each is a distinct file of the same size at any quality.
+     */
     suspend fun remake(ctx: Context, job: Job, base: Result, step: Int, out: File, work: File, log: JobLog?): Boolean {
-        val r = base.rung.copy(q = (base.rung.q - 3 * step).coerceAtLeast(20))
-        val bytes = encode(ctx, job, base.fps, r, out, work, log)
+        val bytes = encode(ctx, job, base.fps, base.rung, out, work, log, variant = step.coerceIn(1, 3))
         return bytes <= MAX_BYTES && runCatching { Core.checkSticker(out.absolutePath, true) }.isSuccess
     }
 }

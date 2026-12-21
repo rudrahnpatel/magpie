@@ -53,7 +53,11 @@ class Proxy(
         dir.mkdirs()
     }
 
-    private val count = max(1, ceil(durationS / CHUNK_S - 1e-6).toInt())
+    // A tail under 0.3 s gets no chunk of its own (ffmpeg makes nothing useful of it); the
+    // last chunk is read past its end instead, which ffmpeg handles.
+    private val count = max(1, ceil((durationS - 0.3) / CHUNK_S).toInt())
+    /** Chunks that failed to build, with why: [await] reports them instead of waiting forever. */
+    private val failed = HashMap<Int, String>()
     private val done = BooleanArray(count)
     private val _ready = MutableStateFlow(0) // bumps when a chunk lands
     private val focus = MutableStateFlow(0 until 1)
@@ -78,10 +82,10 @@ class Proxy(
 
     private fun wanted(): List<Int> {
         val f = focus.value
-        val first = f.filter { !done[it] }
+        val first = f.filter { !done[it] && it !in failed }
         if (first.isNotEmpty() || durationS > FULL_MAX_S) return first
         // Spread outwards from the selection.
-        return (0 until count).filter { !done[it] }.sortedBy { i -> min(abs(i - f.first), abs(i - f.last)) }
+        return (0 until count).filter { !done[it] && it !in failed }.sortedBy { i -> min(abs(i - f.first), abs(i - f.last)) }
     }
 
     private fun updateProgress() {
@@ -100,7 +104,17 @@ class Proxy(
                     focus.first { it != f }
                     continue
                 }
-                build(next)
+                try {
+                    build(next)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Never crash the app from the background: remember it, let waiters fail.
+                    failed[next] = e.message ?: e.javaClass.simpleName
+                    done[next] = false
+                    log?.add("error", "proxy chunk $next failed: ${failed[next]}")
+                    _ready.value++
+                }
             }
         }
     }
@@ -124,7 +138,7 @@ class Proxy(
                 "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-g", "5", "-bf", "0", "-pix_fmt", "yuv420p",
                 "-f", "mp4", tmp.absolutePath,
             ),
-            null, low = true, cpuMs = cpu,
+            null, timeoutS = 600, low = true, cpuMs = cpu,
         )
         tmp.renameTo(chunkFile(i))
         done[i] = true
@@ -145,7 +159,9 @@ class Proxy(
     suspend fun await(startS: Double, lenS: Double) {
         if (covers(startS, lenS)) return
         focus(startS, lenS)
-        _ready.first { covers(startS, lenS) }
+        val need = chunksFor(startS, lenS)
+        _ready.first { covers(startS, lenS) || need.any { it in failed } }
+        need.firstOrNull { it in failed }?.let { throw IllegalStateException("Couldn't prepare the video for stickers: ${failed[it]}") }
     }
 
     /**

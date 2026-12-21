@@ -20,8 +20,8 @@
   (serde default false, so older packs load as static); the pack picker shows only packs of the
   sticker's kind and a new pack takes the sticker's kind; the provider sends
   `animated_sticker_pack = 1` for animated packs. Tray stays a 96×96 PNG of the first frame.
-- Quick-add fillers for animated packs: the same clip and sound at slightly lower quality, so
-  every file is distinct.
+- Quick-add fillers for animated packs: the same clip and sound, made distinct by an invisible
+  pixel.
 
 ## How (current: proxy + size model + per-stop variants)
 
@@ -34,7 +34,7 @@ bytes (a 256 px picture in the middle of an empty 512 canvas). Both are replaced
 flowchart LR
     D[download + waveform] --> E[editor opens]
     E --> P["Proxy (background, niced)<br/>10 s chunks, 25 fps, short side 512,<br/>H.264 superfast crf18 g5<br/>selection's chunks first, then outwards (≤2 min)"]
-    E -- range/crop settles 600 ms --> M["Size model<br/>1 s sample · detail {512,384,320} × q {75,45,25}<br/>3 ffmpeg runs in parallel"]
+    E -- range/crop settles 600 ms --> M["Size model<br/>3 × 0.4 s pieces at 12 fps · detail {512,384,192} × q {75,45,5}<br/>3 ffmpeg runs in parallel"]
     P --> M
     M --> V["Variants: every fps stop,<br/>chosen stop first, then neighbours,<br/>one ffmpeg at a time, niced"]
     V -- slider --> S[swap to finished file / show estimate]
@@ -75,8 +75,14 @@ flowchart LR
   gave a one-frame "animation" that WhatsApp rejects. A near-invisible corner pixel blinks
   between alpha 5 and 6 on alternate frames (`overlay … enable='mod(n,2)'`), and the Rust
   validator rejects ≤1 frame.
-- **Quick-add fillers** are the same clip and sound, re-encoded 3 and 6 q-steps lower: distinct
-  files, and no lip-sync drift (shifting the picture but copying the sound put them out of sync).
+- **Quick-add fillers** are the same clip, sound and settings with a different blink-pixel alpha
+  (4, 3 instead of 5): distinct files of the same size at any quality, and no lip-sync drift
+  (shifting the picture but copying the sound put them out of sync; lowering q failed for
+  stickers already at the softest quality).
+- **Auto** tiers: good picture (q≥40, detail≥384) → not soft → 10 fps. Without the middle tier
+  the soft rungs made Auto pick 25 fps at detail 192 / q5 for busy clips.
+- The proxy runner never throws into the app: a failed chunk is remembered and encodes waiting
+  for it fail with a message; Save stops the runner before deleting the job folder.
 - libwebp `-compression_level 6` (method 6) was measured: over 3 minutes of CPU for 120 frames and
   not finished, versus ~5 s at 3/4, for ~2 % smaller files. Final encodes use 4, probes 3.
 - Validators (`core/src/validate.rs`): 512×512 canvas, animation flag, ≤500 KB, ≥2 frames, every

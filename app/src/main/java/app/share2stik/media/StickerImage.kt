@@ -191,7 +191,7 @@ object StickerImage {
      * The content always fills the canvas on its long axis. Returns the content size. Files are
      * reused when they exist, so name them by content size.
      */
-    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File): Pair<Int, Int> {
+    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File, blinkAlpha: Int = 5): Pair<Int, Int> {
         val (cw, ch) = contentSize(ratio, SIDE)
         if (mask.exists() && overlay.exists() && blink.exists()) return cw to ch
         val outline = outlineFor(SIDE)
@@ -213,7 +213,7 @@ object StickerImage {
         }
         overlay.outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val bl = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
-        Canvas(bl).drawRect(0f, 0f, 2f, 2f, Paint().apply { color = Color.argb(5, 255, 255, 255) })
+        Canvas(bl).drawRect(0f, 0f, 2f, 2f, Paint().apply { color = Color.argb(blinkAlpha.coerceIn(1, 5), 255, 255, 255) })
         blink.outputStream().use { bl.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return cw to ch
     }
