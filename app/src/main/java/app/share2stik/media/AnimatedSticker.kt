@@ -180,16 +180,21 @@ object AnimatedSticker {
         val len = pieces.sumOf { it.second }
         val n = frames(len, SAMPLE_FPS)
         val bpf = if (job.picture != null) {
-            // Custom pipeline: probe through it, one grid point at a time.
+            // Custom pipeline: probe through it, the three detail rows in parallel (one after
+            // another took 13 s for a cut-out on the phone).
             val sample = job.copy(startS = job.startS + (job.lengthS - len) / 2, lengthS = len)
-            GRID_D.flatMap { d ->
-                GRID_Q.map { q ->
-                    val f = File(work, "probe_${d}_$q.webp")
-                    val bytes = encode(ctx, sample, SAMPLE_FPS, Rung(q, d), f, work, null)
-                    f.delete()
-                    (d to q) to bytes.toDouble() / n
-                }
-            }.toMap()
+            coroutineScope {
+                GRID_D.map { d ->
+                    async {
+                        GRID_Q.map { q ->
+                            val f = File(work, "probe_${d}_$q.webp")
+                            val bytes = encode(ctx, sample, SAMPLE_FPS, Rung(q, d), f, work, null)
+                            f.delete()
+                            (d to q) to bytes.toDouble() / n
+                        }
+                    }
+                }.flatMap { it.await() }.toMap()
+            }
         } else coroutineScope {
             GRID_D.map { d ->
                 async {

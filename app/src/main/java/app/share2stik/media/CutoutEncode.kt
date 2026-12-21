@@ -136,7 +136,9 @@ object CutoutEncode {
     private fun writeBlink(f: File, alpha: Int) {
         val b = Bitmap.createBitmap(StickerImage.SIDE, StickerImage.SIDE, Bitmap.Config.ARGB_8888)
         Canvas(b).drawRect(0f, 0f, 2f, 2f, Paint().apply { color = Color.argb(alpha.coerceIn(1, 5), 255, 255, 255) })
-        f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val tmp = File(f.parentFile, f.name + "." + Thread.currentThread().id + ".tmp")
+        tmp.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        tmp.renameTo(f)
     }
 
     private fun writeDots(f: File) {
@@ -146,6 +148,9 @@ object CutoutEncode {
             val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
             for ((x, y) in listOf(0f to 0f, s - 2f to 0f, 0f to s - 2f, s - 2f to s - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }
-        f.outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // Parallel probes may race here: write aside, then rename into place.
+        val tmp = File(f.parentFile, f.name + "." + Thread.currentThread().id + ".tmp")
+        tmp.outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        tmp.renameTo(f)
     }
 }

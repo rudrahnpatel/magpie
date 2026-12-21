@@ -173,7 +173,10 @@ class Proxy(
         val rel = startS - r.first * CHUNK_S
         val src = if (r.first == r.last) chunkFile(r.first).absolutePath else {
             val list = File(work, "concat_${r.first}_${r.last}.txt")
-            list.writeText(r.joinToString("") { "file '${chunkFile(it).absolutePath}'\n" })
+            // Parallel probes build the same list: write aside and rename, so ffmpeg never reads a half-written one.
+            val tmp = File(work, list.name + "." + Thread.currentThread().id + ".tmp")
+            tmp.writeText(r.joinToString("") { "file '${chunkFile(it).absolutePath}'\n" })
+            tmp.renameTo(list)
             list.absolutePath
         }
         val demux = if (r.first == r.last) emptyList() else listOf("-f", "concat", "-safe", "0")

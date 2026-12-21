@@ -165,6 +165,18 @@ The still path does this:
   Segmentation's Play services/ML Kit code and about +2.7 MB for the selfie model with its
   MediaPipe runtime.
 
+## Phone measurements (2026-12-22, merged build)
+
+Instagram reel, 720×1280, 27 s, 1:1 crop, ~7 s clip, Person · fast:
+
+- `segmented 109 frames 360x640 in 1984 ms (18 ms/frame, Person · fast)`, plus ~2 s of ffmpeg
+  frame decoding (cpu ≥2.2 s) from the source.
+- The cut-out size model took **13.3 s** when its 9 probes ran one after another, and predicted
+  546 KB for a 10 fps file that came out 312 KB (the busy middle 1.2 s). The probes now run the
+  three detail rows in parallel like the plain model.
+- Encodes: 10 fps / detail 192 / q5 → 312 KB in 3.4 s; 12 fps / detail 320 / q20 → 487 KB in
+  4.1 s. The phone's ffmpeg runs the whole graph (framerate, lut, dilation, alphamerge).
+
 ## Open / untested on a device
 
 - Per-frame model time on the phone (the job log prints `segmented N frames WxH in T ms
