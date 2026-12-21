@@ -2,10 +2,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Rounded sticker with a sound wave -->
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M36,30h36a6,6 0,0 1,6 6v24l-18,18h-24a6,6 0,0 1,-6 -6v-36a6,6 0,0 1,6 -6z" />
-    <path android:fillColor="#FFC9D6D2" android:pathData="M78,60l-18,18v-12a6,6 0,0 1,6 -6z" />
-    <path android:fillColor="#FF101314"
-        android:pathData="M42,50h4v8h-4zM50,44h4v20h-4zM58,40h4v24h-4zM66,48h4v10h-4z" />
+    <!-- Sticker with a peeled bottom-right corner (accent), sound-wave bars, curled flap. -->
+    <path android:fillColor="#FF25D0A0" android:pathData="M39,30H69A9,9 0 0 1 78,39V60L60,78H39A9,9 0 0 1 30,69V39A9,9 0 0 1 39,30Z" />
+    <path android:fillColor="#FF00382A" android:pathData="M40,43A2,2 0 0 1 44,43V51A2,2 0 0 1 40,51ZM48,38A2,2 0 0 1 52,38V56A2,2 0 0 1 48,56ZM56,34A2,2 0 0 1 60,34V60A2,2 0 0 1 56,60ZM64,41A2,2 0 0 1 68,41V53A2,2 0 0 1 64,53Z" />
+    <path android:fillColor="#FFB6F2DC" android:pathData="M78,60L60,78V69A9,9 0 0 1 69,60Z" />
 </vector>

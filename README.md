@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon-512.png" width="128" alt="share2stik icon"></p>
+
 # share2stik
 
 Make WhatsApp **stickers with sound** from reels and videos. Share an Instagram reel or a
