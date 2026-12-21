@@ -1,0 +1,1 @@
+- [share2stik_architecture.md](share2stik_architecture.md) — Rust core + Kotlin shell, share → download → trim → encode → pack → WhatsApp flow, Quick add variants, 10 s clip limit

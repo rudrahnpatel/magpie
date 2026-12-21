@@ -1,0 +1,206 @@
+package app.share2stik.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** The Rust core (core/ crate). One JNI entry point: method name + JSON args -> JSON envelope. */
+object NativeCore {
+    init {
+        // Loaded here (not in Application) because the ContentProvider can run first.
+        System.loadLibrary("share2stik_core")
+    }
+
+    @JvmStatic
+    external fun call(method: String, argsJson: String): String
+}
+
+class CoreException(message: String) : Exception(message)
+
+/** Typed helpers over [NativeCore.call]. Every call is quick; store calls touch disk. */
+object Core {
+    private fun invoke(method: String, args: JSONObject = JSONObject()): Any? {
+        val out = JSONObject(NativeCore.call(method, args.toString()))
+        if (!out.optBoolean("ok")) throw CoreException(out.optString("error", "unknown error"))
+        return if (out.isNull("data")) null else out.get("data")
+    }
+
+    private fun obj(method: String, args: JSONObject = JSONObject()) = invoke(method, args) as JSONObject
+
+    data class Limits(val maxClipS: Double, val minClipS: Double, val defaultClipS: Double, val stickersMin: Int)
+
+    val limits: Limits by lazy {
+        val o = obj("limits")
+        Limits(o.getDouble("max_clip_s"), o.getDouble("min_clip_s"), o.getDouble("default_clip_s"), o.getInt("stickers_min"))
+    }
+
+    data class Link(val url: String, val platform: String, val key: String)
+
+    fun extractLink(text: String): Link? {
+        val o = invoke("extract_link", JSONObject().put("text", text)) as? JSONObject ?: return null
+        return Link(o.getString("url"), o.getString("platform"), o.getString("key"))
+    }
+
+    data class Range(val start: Double, val end: Double) {
+        val length get() = end - start
+    }
+
+    enum class Handle { START, END, MOVE }
+
+    fun adjustClip(start: Double, end: Double, duration: Double, handle: Handle): Range {
+        val o = obj(
+            "adjust_clip",
+            JSONObject().put("start", start).put("end", end).put("duration", duration)
+                .put("handle", handle.name.lowercase())
+        )
+        return Range(o.getDouble("start"), o.getDouble("end"))
+    }
+
+    fun defaultClip(duration: Double, peaks: FloatArray?): Range {
+        val args = JSONObject().put("duration", duration)
+        if (peaks != null) args.put("peaks", JSONArray().apply { peaks.forEach { put(it.toDouble()) } })
+        val o = obj("default_clip", args)
+        return Range(o.getDouble("start"), o.getDouble("end"))
+    }
+
+    data class Waveform(val peaks: FloatArray, val durationS: Double)
+
+    fun waveform(pcmPath: String, sampleRate: Int, buckets: Int): Waveform {
+        val o = obj("waveform", JSONObject().put("path", pcmPath).put("sample_rate", sampleRate).put("buckets", buckets))
+        val a = o.getJSONArray("peaks")
+        return Waveform(FloatArray(a.length()) { a.getDouble(it).toFloat() }, o.getDouble("duration_s"))
+    }
+
+    /** Throws [CoreException] with a readable reason when the sound breaks WhatsApp's rules. */
+    fun checkSound(path: String): JSONObject =
+        obj("check_sound", JSONObject().put("path", path).put("max_ms", (limits.maxClipS * 1000).toLong()))
+
+    // ---- Pack store ----
+
+    data class Sticker(
+        val id: String,
+        val imageFile: String,
+        val soundFile: String?,
+        val emojis: List<String>,
+        val accessibilityText: String?,
+        val title: String?,
+        val variantOf: String?,
+        val durationMs: Long,
+    )
+
+    data class Pack(
+        val identifier: String,
+        val name: String,
+        val publisher: String,
+        val trayImageFile: String?,
+        val imageDataVersion: Long,
+        val addedToWhatsApp: Boolean,
+        val stickers: List<Sticker>,
+    )
+
+    data class Status(val count: Int, val variants: Int, val ready: Boolean, val needsMore: Int, val issues: List<String>)
+
+    data class PackEntry(val pack: Pack, val status: Status)
+
+    private fun parseSticker(o: JSONObject): Sticker {
+        val e = o.getJSONArray("emojis")
+        return Sticker(
+            id = o.getString("id"),
+            imageFile = o.getString("image_file"),
+            soundFile = o.optStringOrNull("sound_file"),
+            emojis = List(e.length()) { e.getString(it) },
+            accessibilityText = o.optStringOrNull("accessibility_text"),
+            title = o.optStringOrNull("title"),
+            variantOf = o.optStringOrNull("variant_of"),
+            durationMs = o.optLong("duration_ms"),
+        )
+    }
+
+    fun parsePack(o: JSONObject): Pack {
+        val s = o.getJSONArray("stickers")
+        return Pack(
+            identifier = o.getString("identifier"),
+            name = o.getString("name"),
+            publisher = o.getString("publisher"),
+            trayImageFile = o.optStringOrNull("tray_image_file"),
+            imageDataVersion = o.getLong("image_data_version"),
+            addedToWhatsApp = o.optBoolean("added_to_whatsapp"),
+            stickers = List(s.length()) { parseSticker(s.getJSONObject(it)) },
+        )
+    }
+
+    private fun parseStatus(o: JSONObject): Status {
+        val i = o.getJSONArray("issues")
+        return Status(
+            count = o.getInt("sticker_count"),
+            variants = o.getInt("variant_count"),
+            ready = o.getBoolean("ready"),
+            needsMore = o.getInt("needs_more"),
+            issues = List(i.length()) { i.getString(it) },
+        )
+    }
+
+    private fun root(root: String) = JSONObject().put("root", root)
+
+    fun listPacks(root: String): List<PackEntry> {
+        val a = obj("list_packs", root(root)).getJSONArray("packs")
+        return List(a.length()) {
+            val e = a.getJSONObject(it)
+            PackEntry(parsePack(e.getJSONObject("pack")), parseStatus(e.getJSONObject("status")))
+        }
+    }
+
+    fun createPack(root: String, name: String?): Pack =
+        parsePack(obj("create_pack", root(root).put("name", name ?: JSONObject.NULL)))
+
+    fun renamePack(root: String, pack: String, name: String): Pack =
+        parsePack(obj("rename_pack", root(root).put("pack", pack).put("name", name)))
+
+    fun deletePack(root: String, pack: String) {
+        invoke("delete_pack", root(root).put("pack", pack))
+    }
+
+    fun setAdded(root: String, pack: String, added: Boolean) {
+        invoke("set_added", root(root).put("pack", pack).put("added", added))
+    }
+
+    data class NewSticker(
+        val imagePath: String,
+        val soundPath: String,
+        val trayPath: String?,
+        val title: String?,
+        val sourceUrl: String?,
+        val variantImagePaths: List<String>,
+        val emojis: List<String> = emptyList(),
+    )
+
+    data class AddResult(val pack: Pack, val stickerId: String, val variantsAdded: Int, val variantsRemoved: Int, val warnings: List<String>)
+
+    fun addSticker(root: String, pack: String, s: NewSticker): AddResult {
+        val st = JSONObject()
+            .put("image_path", s.imagePath)
+            .put("sound_path", s.soundPath)
+            .put("tray_path", s.trayPath ?: JSONObject.NULL)
+            .put("title", s.title ?: JSONObject.NULL)
+            .put("source_url", s.sourceUrl ?: JSONObject.NULL)
+            .put("emojis", JSONArray(s.emojis))
+            .put("variant_image_paths", JSONArray(s.variantImagePaths))
+            .put("max_sound_ms", (limits.maxClipS * 1000).toLong())
+        val o = obj("add_sticker", root(root).put("pack", pack).put("sticker", st))
+        val w = o.getJSONArray("warnings")
+        return AddResult(
+            parsePack(o.getJSONObject("pack")), o.getString("sticker_id"),
+            o.getInt("variants_added"), o.getInt("variants_removed"), List(w.length()) { w.getString(it) },
+        )
+    }
+
+    fun deleteSticker(root: String, pack: String, sticker: String): Pack =
+        parsePack(obj("delete_sticker", root(root).put("pack", pack).put("sticker", sticker)))
+
+    fun status(root: String, pack: String): Status = parseStatus(obj("pack_status", root(root).put("pack", pack)))
+
+    /** Absolute path of a pack asset, or null if the file doesn't belong to the pack. */
+    fun assetPath(root: String, pack: String, file: String): String? =
+        invoke("asset_path", root(root).put("pack", pack).put("file", file)) as? String
+}
+
+private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key)

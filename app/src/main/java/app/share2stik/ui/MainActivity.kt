@@ -1,0 +1,60 @@
+package app.share2stik.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handle(intent)
+        setContent {
+            Share2stikTheme {
+                val editor by vm.editor.collectAsStateWithLifecycle()
+                BackHandler(enabled = editor !is Editor.Closed) { vm.cancel() }
+                if (editor is Editor.Closed) LibraryScreen(vm) else EditorScreen(vm, editor)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val type = intent.type.orEmpty()
+        when {
+            type.startsWith("video/") -> {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) vm.openLocal(uri)
+            }
+            else -> {
+                val text = listOfNotNull(
+                    intent.getStringExtra(Intent.EXTRA_TEXT),
+                    intent.getStringExtra(Intent.EXTRA_SUBJECT),
+                ).joinToString(" ")
+                if (text.isNotBlank()) vm.openSharedText(text)
+            }
+        }
+        // Don't re-handle the same share after rotation / process restore.
+        intent.action = Intent.ACTION_MAIN
+    }
+}
