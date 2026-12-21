@@ -75,7 +75,10 @@ object Sections {
         } catch (e: LongVideoException) {
             log.mark("resolve", SystemClock.elapsedRealtime() - t0)
         }
-        val probe = withContext(Dispatchers.IO) { SectionCore.probe(probeFile) }
+        val probe = withContext(Dispatchers.IO) { runCatching { SectionCore.probe(probeFile) } }.getOrElse {
+            log.add("section!", "can't read yt-dlp's info JSON (${it.message}): downloading the whole video")
+            return whole(ctx, url, platform, jobDir, log, null, onProgress)
+        }
         log.add(
             "section",
             "long video: duration ${probe.duration?.let { clock(it) } ?: "unknown"}, live ${probe.isLive}, ${probe.formats} formats, " +
@@ -97,17 +100,26 @@ object Sections {
                 val range = "*" + num(plan.dlStart) + "-" + num(plan.dlEnd)
                 log.add("section", "window ${clock(plan.start)}–${clock(plan.end)}, downloading $range (±${num(SectionCore.limits.padS)} s, no keyframe cuts)")
                 onProgress(DlProgress(0f, "Starting download"))
-                val media = log.step("section download") {
-                    YtDlp.fileLock.withLock {
-                        Downloader.download(
-                            ctx, url, platform, jobDir, log, onProgress,
-                            DlOptions(
-                                extra = listOf("--download-sections", range),
-                                infoJson = probeFile,
-                                sectionS = plan.dlEnd - plan.dlStart,
-                            ),
-                        )
+                val media = try {
+                    log.step("section download") {
+                        YtDlp.fileLock.withLock {
+                            Downloader.download(
+                                ctx, url, platform, jobDir, log, onProgress,
+                                DlOptions(
+                                    extra = listOf("--download-sections", range),
+                                    infoJson = probeFile,
+                                    sectionS = plan.dlEnd - plan.dlStart,
+                                ),
+                            )
+                        }
                     }
+                } catch (e: DownloadException) {
+                    // ffmpeg fetches sections itself (no -4, no chunking): point to the way out.
+                    throw DownloadException(
+                        "Couldn't download just this part (${e.message?.removeSuffix(".")}). Tap Try again and choose " +
+                            "\"Download whole video anyway\", which uses yt-dlp's own downloader.",
+                        e.raw, suggestUpdate = false, networkHint = e.networkHint,
+                    )
                 }
                 probeFile.delete()
                 media.copy(

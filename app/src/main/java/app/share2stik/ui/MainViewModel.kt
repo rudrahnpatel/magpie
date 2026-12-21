@@ -212,6 +212,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _editor.value = Editor.Preparing("Checking video…", null, true)
         log.add("job", "yt-dlp ${Prefs.ytDlpVersion ?: "(version not read yet)"} · force IPv4 ${Prefs.forceIpv4.value}")
         // Sections.fetch takes YtDlp.fileLock itself, and not while the section picker waits.
+        // "yt-dlp total" includes time spent in the section picker; "section download" is the real cost there.
         return log.step("yt-dlp total") {
             Sections.fetch(ctx, url, platform, jobDir, log, ask = { probe -> sectionPicker.ask(url, probe, linkStartS) }) { p ->
                 val stage = when {

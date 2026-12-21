@@ -92,17 +92,19 @@ included, so it's an upper bound); "file" is the saved video.
 | **section**, format 18 (360p muxed, what `android_vr` usually gives the phone) | **2.1 s** | **2.2 MB** | 0.8 MB, 16.1 s |
 | **full**, format 18 | **10.0 s** | **31.7 MB** | 28.7 MB |
 
-So a 16 s section costs ~4 % of the data of the 360p video and ~4 % of the 720p one, and the
-720p section is 4.7× faster than the full download (the 360p one 4.8×). The gap grows with the
+So a 16 s section costs ~4 % of the data of the full 720p download (3 % by file size) and ~7 %
+of the full 360p one (3 % by file size: ffmpeg reads a little ahead), and the 720p section is
+4.7× faster than the full download (the 360p one 4.8×). The gap grows with the
 video's length: the section's cost stays fixed.
 
 Notes from the runs:
 
 - **YouTube throttles a DASH section to about real time.** yt-dlp hands sections to ffmpeg, which
   reads each stream in one HTTP request; YouTube serves un-chunked requests at roughly playback
-  speed (yt-dlp's own downloader avoids that with 10 MB range chunks). With ffmpeg 8's
-  `-request_size 10485760` the same section took 2.6 s, but the **bundled ffmpeg is 7.1.4**
-  (libavformat 61.7) and has no such option, so the phone gets the ~1× real-time path for DASH:
+  speed (yt-dlp's own downloader avoids that with 10 MB range chunks). With the host's
+  ffmpeg n9.1 and `--downloader-args "ffmpeg_i:-request_size 10485760"` the same section took
+  2.6 s, but the **bundled ffmpeg is 7.1.4** (libavformat 61.7) and its http protocol has no
+  `request_size` option (not in its strings), so the phone gets the ~1× real-time path for DASH:
   expect about the section's length (16 s for a 10 s pick). Progressive format 18 is not
   throttled (2 s).
 - The section file starts at 0 with no A/V offset (`ffprobe`: both streams start 0.000,
@@ -155,3 +157,9 @@ Notes from the runs:
   error screen's "Try again" reopens the picker where "Download whole video anyway" (yt-dlp's
   own downloader, which honours `-4`) remains.
 - The preview over OkHttp with `android_vr`'s headers on the phone, and Instagram long videos.
+- Whether the section file's t=0 lines up the same in ExoPlayer, MediaMetadataRetriever (frame
+  grabs) and the bundled ffmpeg (PCM/Opus/animated encode), given the negative-pts lead-in.
+- Reading a failed section download in the debug log: a TLS/certificate error → the bundled
+  ffmpeg's https; `HTTP error 403` → IP-family mismatch or `android_vr` links; "no output for
+  90 s" → the IPv6 route. A failure says "Couldn't download just this part…" and points to
+  "Download whole video anyway".
