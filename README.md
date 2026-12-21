@@ -88,3 +88,7 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - Stickers are static images (no animated packs). Up to 30 stickers per pack and 10 packs (WhatsApp limits).
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - No in-app auto-update yet (there is no GitHub release for it).
+
+## Roadmap
+
+- **v1.1 — Remove background:** optional on-device cut-out of the sticker image (ML Kit Subject Segmentation), saved as a transparent 512×512 WebP with the white outline. The square video frame stays as the fallback.
