@@ -44,3 +44,39 @@ fn trimmed_first_frame_is_rejected() {
     let e = validate::check_animated_sticker(&fixture("real_anim_padded.webp")).unwrap_err();
     assert!(e.contains("first frame") || e.contains("500 KB"), "{e}");
 }
+
+/// Bounding box (w, h) of the visible part (alpha > 32) of an animated WebP's first frame.
+fn first_frame_box(b: &[u8]) -> (u32, u32) {
+    let mut d = image_webp::WebPDecoder::new(std::io::Cursor::new(b)).unwrap();
+    let (w, h) = d.dimensions();
+    let mut buf = vec![0u8; d.output_buffer_size().unwrap()];
+    d.read_frame(&mut buf).unwrap();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if buf[((y * w + x) * 4 + 3) as usize] > 32 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    (x1 + 1 - x0, y1 + 1 - y0)
+}
+
+/// The sticker picture must fill the canvas on its long axis (the user's crop *is* the sticker).
+/// The old "shrink to save bytes" output (phone-made) fails this. The `real_anim_fill_*` files
+/// were made by host ffmpeg 8 with the app's exact filter graph (`AnimatedSticker.encode`:
+/// crop → detail 384/320 → back up to 512×512 / 512×288 → rounded mask → pad → outline →
+/// blink pixel), 12 fps, 3 s, q30.
+#[test]
+fn picture_fills_the_canvas() {
+    let (w, h) = first_frame_box(&fixture("real_anim_padded.webp"));
+    assert!(w < 500 && h < 500, "old shrunk sticker should fail: {w}x{h}");
+    for (name, want) in [("real_anim_fill_1x1.webp", (512, 512)), ("real_anim_fill_16x9.webp", (512, 288))] {
+        let (w, h) = first_frame_box(&fixture(name));
+        assert!(w >= want.0 - 8 && h >= want.1 - 8 && (w >= 504 || h >= 504), "{name}: {w}x{h}, want {want:?}");
+        validate::check_animated_sticker(&fixture(name)).unwrap();
+    }
+}
