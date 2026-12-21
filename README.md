@@ -1,31 +1,64 @@
 # share2stik
 
-Make WhatsApp **sound stickers** from reels and videos. Share an Instagram reel or a YouTube
-video/short to share2stik, pick up to 10 seconds of its sound, pick the frame for the sticker
-picture, and add it to WhatsApp.
+Make WhatsApp **stickers with sound** from reels and videos. Share an Instagram reel or a
+YouTube video/short to share2stik, pick up to 10 seconds, crop it, and add it to WhatsApp as a
+looping **animated sticker** with the clip's sound (or a still one).
 
 ## What it does
 
 1. **Share** a reel / YouTube link to share2stik from the Android share sheet (or share a video
    file, or pick one from the gallery with the video button).
-2. It **downloads** the video with yt-dlp at SD quality (720p at most) and shows a **clip
-   selector**: video preview, waveform with draggable start/end, "Play clip" to hear the
-   selection. The selection opens on the loudest 5 seconds and can stretch to **10 seconds**
-   (WhatsApp's limit for sticker sounds from sticker apps).
-3. A slider picks the **frame** used for the sticker image: centre-cropped square, rounded
-   corners, white outline, 512×512 static WebP.
+2. It **downloads** the video with yt-dlp at SD quality (720p at most), showing real progress
+   (percent, size, speed, ETA), and opens the **editor**:
+   - the video, large, with a **crop box** (drag to move, pinch to resize; outside is dimmed) and
+     shape chips **1:1 · 16:9 · 4:3 · 3:4 · Full**. Non-square crops sit centred on WhatsApp's
+     512×512 canvas with a transparent letterbox; the white outline and rounded corners go
+     around the picture itself;
+   - a **filmstrip** timeline with a thin waveform under it and draggable start/end; "Play clip"
+     loops the selection with sound. The selection opens on the loudest 5 seconds and can stretch
+     to **10 seconds** (WhatsApp's limit for sticker sounds from sticker apps).
+3. **Animated** (default) or **Still**:
+   - *Animated*: the selected clip as a looping animated WebP. WhatsApp caps animated stickers
+     at 500 KB, so a **Smooth ↔ Sharp** slider picks the frame rate (25, 20, 15, 12 or 10 fps,
+     never lower) and the app finds the best picture that still fits (highest quality first,
+     then a smaller picture on the 512 canvas, then lower quality). At the Smooth end ("Auto")
+     it picks the smoothest frame rate that still gives a decent picture. The live preview and
+     "12 fps · 384 px · q45 · 402 KB" under it are the real encode. Busy, long clips get fewer
+     frames; if even 10 fps can't fit, the app asks you to shorten the clip.
+   - *Still*: one frame (slider), 512×512 static WebP ≤100 KB.
 4. **Make sticker** encodes the clip as mono Opus (32 kbps, loudness-normalised) and saves the
-   sticker into a pack you choose (or a new one, "My sounds 1", …).
+   sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
+   new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
 5. **Add to WhatsApp** sends the pack to WhatsApp. A pack needs at least 3 stickers:
    - **Quick add** (on by default for a pack with fewer than 3) fills the gap with "filler"
-     copies of the new sound that use nearby frames, so you can add it right away and then, in
+     copies of the new sound (still: nearby frames; animated: the clip shifted by ±0.3 s), so you can add it right away and then, in
      WhatsApp, long-press the sticker → *Add to favourites*. Real stickers you add later replace
      the fillers one by one.
    - Or keep adding sounds; until a pack has 3, the button stays off with a note.
    - After a pack is in WhatsApp, new stickers show **Update in WhatsApp**.
 6. **Share as audio** sends just the clip as an audio file, no pack needed.
-7. The **library** lists packs and stickers: tap to play, long-press to delete, rename/delete
-   packs.
+7. The **library** lists packs (marked Animated or Still) and stickers: tap to play,
+   long-press to delete, rename/delete packs.
+
+## Settings
+
+The gear on the main screen opens Settings:
+
+- **Debug mode** (off by default): the download and editor screens show a live, scrolling log of
+  everything at CLI level: the exact yt-dlp and ffmpeg command lines, every stdout/stderr line
+  (download progress included), yt-dlp update attempts, every animated-sticker probe and encode,
+  step timings (resolve, download, waveform, encode, webp) and the full final error. **Copy**
+  and **Share** buttons; the last 8 job logs stay readable under *Recent job logs*. The same
+  lines go to logcat under the tags `share2stik.*` (`adb logcat -s 'share2stik.*'`).
+- **Force IPv4** (on by default): yt-dlp runs with `-4`. On some networks the phone has an IPv6
+  address but no working IPv6 route: Instagram and YouTube then hang for minutes. With IPv4 a
+  reel resolves in a few seconds.
+- **Animated stickers: Smooth ↔ Sharp**: where the editor's slider starts.
+- **yt-dlp**: the version in use and when it was last checked, plus **Update now**. yt-dlp
+  updates itself on first launch and then at most once a day, in the background; the first
+  download waits for that first update ("Updating yt-dlp…"), because the bundled version is
+  too old for Instagram.
+- **Clear cache**: deletes downloaded videos, work files and yt-dlp's cache (packs stay).
 
 Downloads and work files live in the app cache and are removed once the sticker is made (left-
 overs older than 6 hours are cleaned at start).
@@ -80,15 +113,23 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 
 ## Known limits
 
-- yt-dlp breaks when Instagram/YouTube change things. Use *⋮ → Update yt-dlp* (also offered on
-  the error screen) to fetch the latest yt-dlp.
+- yt-dlp breaks when Instagram/YouTube change things. It updates itself daily; *Settings →
+  Update now* (also offered on the error screen) fetches the latest at once.
+- Downloads use IPv4 by default (see Settings). Network errors and timeouts say so and point to
+  *Force IPv4*; only real login/private/rate-limit errors say "needs a login".
+- YouTube is fetched with yt-dlp's `android_vr` client first: it skips the JavaScript challenge
+  that takes ~25 s to solve on a phone. That client often only offers 360p (format 18); if it
+  fails, the app retries with yt-dlp's default clients.
+- Animated WebP is not an efficient video format: a busy 5 s clip fits 500 KB only at about
+  10–12 fps and 320–384 px. Shorter clips look much better.
 - The APK is large (about 80 MB for arm64) because it bundles Python, yt-dlp and ffmpeg. The first
   start of a download unpacks them, which takes a few seconds once.
 - Long videos download in full before trimming, so a long YouTube video takes a while.
-- Stickers are static images (no animated packs). Up to 30 stickers per pack and 10 packs (WhatsApp limits).
+- Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - No in-app auto-update yet (there is no GitHub release for it).
 
 ## Roadmap
 
 - **v1.1 — Remove background:** optional on-device cut-out of the sticker image (ML Kit Subject Segmentation), saved as a transparent 512×512 WebP with the white outline. The square video frame stays as the fallback.
+- **v1.2: Photo + sound.** Pick or share a photo (accept image/* shares) and put audio on it. The audio comes from a reel or YouTube link, a local audio or video file, or a voice recording, using the same clip selector. The result is a still sticker with sound.

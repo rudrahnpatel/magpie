@@ -36,6 +36,8 @@ Two layers:
   - `media/Tools.kt`: youtubedl-android (`library` + `ffmpeg` 0.18.1) init, yt-dlp update, and
     running the bundled ffmpeg binary directly (`nativeLibraryDir/libffmpeg.so` with
     `LD_LIBRARY_PATH` pointing at the unpacked libs, as the library itself does for yt-dlp).
+  - `media/YtDlp.kt` runs yt-dlp directly (live stdout/stderr, `-4`, watchdog, updates);
+    `media/JobLog.kt` is the per-job debug log; `media/AnimatedSticker.kt` the animated encode.
   - `media/Media.kt`: yt-dlp download (`-f "bv*[height<=720]+ba/b[height<=720]/b"`,
     `-S res:720,vcodec:h264,acodec:m4a`, `--no-playlist`, info JSON for the title), local copy,
     PCM extract and the Opus encode
@@ -97,7 +99,10 @@ bumps `image_data_version`. The UI marks variants as "filler" and shows the hint
   property adds `x86_64` for emulators), since the youtubedl AARs ship 4 ABIs of ~35 MB each.
 - **10 s limit.** WhatsApp allows 10 s for third-party sticker sounds; the 5 s limit the user hit
   is WhatsApp's own in-app sticker maker. Default selection is still 5 s.
-- **Static stickers only**: simpler and reliable; animated packs cannot mix with static ones.
+- **Animated and static packs**: animated stickers came later (see
+  [animated_stickers_and_crop.md](animated_stickers_and_crop.md)); packs carry a kind because
+  WhatsApp never mixes them. Downloads and the debug log: see
+  [download_ipv6_and_ytdlp_update.md](download_ipv6_and_ytdlp_update.md).
 - **Images in Kotlin** (Canvas + `Bitmap.compress(WEBP)`) rather than an ffmpeg filtergraph or a
   Rust image stack: Android has a native WebP encoder and rounded clipping is trivial there.
 - **Waveform via ffmpeg PCM** rather than symphonia: YouTube audio is often Opus/WebM, which
