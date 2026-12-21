@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
                     editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true })
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }
+                UpdatePrompt()
             }
         }
     }

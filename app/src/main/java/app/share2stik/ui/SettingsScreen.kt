@@ -177,6 +177,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
                 }
             }
+            UpdateSettingsRow()
             if (logs.isNotEmpty()) {
                 Group {
                     Text("Recent job logs", style = MaterialTheme.typography.titleSmall)

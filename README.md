@@ -103,6 +103,46 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 or copy the APK to the phone and open it (allow "install unknown apps" for your file manager).
 
+## Releases & updates
+
+The app updates itself from **GitHub Releases**: on start (release builds, at most every 6 h) it
+asks `api.github.com/repos/<repo>/releases/latest`, skips drafts and pre-releases, and if the tag
+(`v1.2.3` or `v1.2.3+45`) is newer than the installed versionName/versionCode it prompts
+**Later / Skip this version / Update**. Update downloads the `.apk` asset with progress and opens
+Android's installer (asking for "Install unknown apps" the first time). *Settings → Check for
+updates* shows the installed version and has **Check now**.
+
+- **Repo setting:** `share2stik.updateRepo=<owner>/<name>` in `gradle.properties` (or
+  `-Pshare2stik.updateRepo=...`), baked in as `BuildConfig.UPDATE_REPO`. Empty (the default for
+  now) turns the updater off and Settings says so. The repo must be public: no token ships.
+- **Signing:** release builds are signed with a dedicated key, `~/.android-keys/share2stik-release.jks`,
+  through the gitignored `key.properties` in the repo root:
+
+  ```properties
+  storeFile=/home/<you>/.android-keys/share2stik-release.jks
+  storePassword=...
+  keyAlias=share2stik
+  keyPassword=...
+  ```
+
+  Without it `assembleRelease` gives an unsigned APK. **Back up the keystore and
+  key.properties** somewhere safe: Android only installs an update signed with the same key, so
+  a lost key means existing installs can never update again.
+- **Releasing:** bump `versionName` *and* `versionCode` in `app/build.gradle.kts`, commit, then
+
+  ```sh
+  tool/release_android.sh [notes.md]
+  ```
+
+  It builds the signed arm64 release APK as `build/release/share2stik-<version>.apk`, checks it
+  isn't debug-signed, and runs `gh release create v<version>` when `gh` is logged in and the repo
+  is set; otherwise it prints the manual steps.
+- Debug builds don't auto-check (they're debug-signed: a release APK can't install over them).
+  Going from a debug build to the first release build is a one-time uninstall, which deletes
+  your packs.
+- R8/minify is off: youtubedl-android, the JNI core and the WhatsApp provider would need keep
+  rules, and the APK is almost all native payload, so shrinking saves little.
+
 ## How it's built
 
 - `core/` — Rust: link parsing, clip rules (10 s max, 5 s default), waveform peaks, the sticker
@@ -133,7 +173,7 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - Long videos download in full before trimming, so a long YouTube video takes a while.
 - Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
-- No in-app auto-update yet (there is no GitHub release for it).
+- The in-app updater is off until a GitHub repo is set (see *Releases & updates*).
 
 ## Roadmap
 

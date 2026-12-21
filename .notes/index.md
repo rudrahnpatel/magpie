@@ -1,3 +1,4 @@
 - [share2stik_architecture.md](share2stik_architecture.md) — Rust core + Kotlin shell, share → download → trim → encode → pack → WhatsApp flow, Quick add variants, 10 s clip limit
 - [download_ipv6_and_ytdlp_update.md](download_ipv6_and_ytdlp_update.md) — hanging downloads: force IPv4, own yt-dlp runner, auto-update, honest errors, progress, CPU fix, debug log
 - [animated_stickers_and_crop.md](animated_stickers_and_crop.md) — animated WebP stickers with the 500 KB size search (Smooth ↔ Sharp), crop box + aspect chips, pack kinds, video-first editor
+- [release_and_updater.md](release_and_updater.md) — release signing (key outside the repo), tool/release_android.sh, in-app self-update from GitHub Releases
