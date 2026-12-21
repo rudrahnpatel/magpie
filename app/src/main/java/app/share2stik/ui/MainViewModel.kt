@@ -15,6 +15,7 @@ import app.share2stik.media.SourceMedia
 import app.share2stik.media.StickerImage
 import app.share2stik.media.Tools
 import app.share2stik.wa.StickerContentProvider
+import app.share2stik.wa.WhatsApp
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +90,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh() {
         viewModelScope.launch {
             _packs.value = withContext(Dispatchers.IO) {
-                runCatching { Core.listPacks(root) }.getOrElse { say(it.message ?: "Couldn't read packs"); emptyList() }
+                runCatching { syncWithWhatsApp(Core.listPacks(root)) }.getOrElse { say(it.message ?: "Couldn't read packs"); emptyList() }
             }
         }
+    }
+
+    /**
+     * Asks WhatsApp which packs it already has (the official whitelist check), so "Add" vs
+     * "Update in WhatsApp" stays right even if the pack was removed inside WhatsApp.
+     */
+    private fun syncWithWhatsApp(list: List<Core.PackEntry>): List<Core.PackEntry> {
+        if (!WhatsApp.anyInstalled(ctx)) return list
+        var changed = false
+        for (e in list) {
+            val inWa = WhatsApp.isWhitelisted(ctx, e.pack.identifier)
+            if (inWa != e.pack.addedToWhatsApp) {
+                runCatching { Core.setAdded(root, e.pack.identifier, inWa) }
+                changed = true
+            }
+        }
+        return if (changed) Core.listPacks(root) else list
     }
 
     private fun notifyWhatsApp() {

@@ -1,5 +1,8 @@
-//! Files made by a real ffmpeg with the exact settings the app uses
-//! (`-t 10 -ac 1 -b:a 32k -af "loudnorm,aresample=48000:async=1:first_pts=0" -c:a libopus`).
+//! Files made by a real ffmpeg (host, 8.x). `real_10s.opus` uses the app's exact argument list
+//! (`Audio.encodeOpus`) on an H.264/AAC mp4 with a fractional start:
+//! `-ss 3.217 -i in.mp4 -t 10.000 -vn -ac 1 -b:a 32k
+//!  -af "loudnorm,aresample=48000:async=1:first_pts=0" -c:a libopus -f ogg`.
+//! It measures exactly 10000 ms, the edge of WhatsApp's limit.
 
 use share2stik_core::validate;
 
@@ -10,7 +13,7 @@ fn fixture(name: &str) -> Vec<u8> {
 #[test]
 fn ffmpeg_opus_10s_passes() {
     let info = validate::check_opus(&fixture("real_10s.opus"), 10_000).unwrap();
-    assert!((9_950..=10_000).contains(&info.duration_ms), "{}", info.duration_ms);
+    assert_eq!(info.duration_ms, 10_000);
     assert_eq!(info.channels, 1);
     assert!(info.bytes <= validate::SOUND_MAX_BYTES);
     // A 5 s app limit would reject it.

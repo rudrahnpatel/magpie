@@ -23,6 +23,8 @@ static LOCK: Mutex<()> = Mutex::new(());
 pub const DEFAULT_PUBLISHER: &str = "share2stik";
 pub const DEFAULT_EMOJI: &str = "🔊";
 pub const TRAY_FILE: &str = "tray.png";
+/// WhatsApp shows at most 10 packs per sticker app.
+pub const MAX_PACKS: usize = 10;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct StoreData {
@@ -199,6 +201,9 @@ impl Store {
 
     pub fn create_pack(&self, name: Option<&str>) -> Result<Pack, String> {
         self.edit(|d| {
+            if d.packs.len() >= MAX_PACKS {
+                return Err(format!("WhatsApp allows {MAX_PACKS} packs per app; delete one first"));
+            }
             let default_name = format!("My sounds {}", d.next_pack_number);
             let name = validate::sanitize_pack_string(name.unwrap_or(""), &default_name);
             d.next_pack_number += 1;
@@ -329,7 +334,7 @@ impl Store {
                 if move_file(Path::new(img), &dir.join(&vimg)).is_err() {
                     continue;
                 }
-                // Distinct sound file per sticker: some WhatsApp builds dedupe by file name.
+                // Distinct sound file per sticker, as a precaution: one file per sticker is what the official sample does.
                 if fs::copy(dir.join(&sound_file), dir.join(&vsnd)).is_err() {
                     fs::remove_file(dir.join(&vimg)).ok();
                     continue;
@@ -539,6 +544,10 @@ mod tests {
         st.delete_pack(&p.identifier).unwrap();
         assert!(!st.pack_dir(&p.identifier).exists());
         assert_eq!(st.read().unwrap().packs.len(), 2);
+        for _ in 0..8 {
+            st.create_pack(None).unwrap();
+        }
+        assert!(st.create_pack(None).unwrap_err().contains("10 packs"));
     }
 
     #[test]

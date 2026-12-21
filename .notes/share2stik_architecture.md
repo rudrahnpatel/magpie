@@ -45,6 +45,11 @@ Two layers:
   - `wa/StickerContentProvider.kt`: the sample provider's URIs and columns (incl.
     `sticker_sound_file_name`), reading the store on every call and matching
     `stickers_asset/*/*` generically. `wa/WhatsApp.kt`: add intent, whitelist check, audio share.
+    On every library refresh (and on resume) the whitelist check decides "Add" vs "Update in
+    WhatsApp", so a pack removed inside WhatsApp flips back to "Add".
+  - Instagram `/share/reel/<token>` and `/share/r/<token>` links are passed through as is: the
+    token is a redirect id, not a shortcode, and yt-dlp follows it.
+  - The store caps packs at 10 (WhatsApp shows at most 10 per app) and stickers at 30.
 
 ```mermaid
 flowchart LR

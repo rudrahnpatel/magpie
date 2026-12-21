@@ -82,9 +82,9 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 
 - yt-dlp breaks when Instagram/YouTube change things. Use *⋮ → Update yt-dlp* (also offered on
   the error screen) to fetch the latest yt-dlp.
-- The APK is large (~70 MB for arm64) because it bundles Python, yt-dlp and ffmpeg. The first
+- The APK is large (about 80 MB for arm64) because it bundles Python, yt-dlp and ffmpeg. The first
   start of a download unpacks them, which takes a few seconds once.
 - Long videos download in full before trimming, so a long YouTube video takes a while.
-- Stickers are static images (no animated packs). Up to 30 stickers per pack.
+- Stickers are static images (no animated packs). Up to 30 stickers per pack and 10 packs (WhatsApp limits).
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - No in-app auto-update yet (there is no GitHub release for it).

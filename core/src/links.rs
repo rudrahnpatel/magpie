@@ -111,6 +111,19 @@ fn instagram(u: &Url) -> Option<SharedLink> {
         return None;
     }
     let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    // /share/reel/<token>, /share/r/<token>, /share/p/<token>: the token is a redirect id, not a
+    // shortcode, so keep the link as is (minus tracking query) and let yt-dlp follow it.
+    if segs.first() == Some(&"share") {
+        if segs.len() < 2 || !segs.iter().all(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')) {
+            return None;
+        }
+        let path = segs.join("/");
+        return Some(SharedLink {
+            url: format!("https://www.instagram.com/{path}/"),
+            platform: Platform::Instagram,
+            key: format!("igs_{}", segs.last().unwrap()),
+        });
+    }
     // /reel/<code>, /reels/<code>, /p/<code>, /tv/<code>, optionally preceded by /<username>/
     let pos = segs.iter().position(|s| matches!(*s, "reel" | "reels" | "p" | "tv"))?;
     let kind = segs[pos];
@@ -172,6 +185,13 @@ mod tests {
         assert_eq!(url_of("https://www.instagram.com/someuser/reel/ABCdef123/"), "https://www.instagram.com/reel/ABCdef123/");
         assert_eq!(url_of("https://www.instagram.com/tv/ABC/"), "https://www.instagram.com/tv/ABC/");
         assert_eq!(extract("https://www.instagram.com/reel/ABC/").unwrap().key, "ig_ABC");
+        // Share links carry a redirect token: kept as is, only the query goes.
+        assert_eq!(
+            url_of("https://www.instagram.com/share/reel/BAabc123XyZ?igsh=abc"),
+            "https://www.instagram.com/share/reel/BAabc123XyZ/"
+        );
+        assert_eq!(url_of("https://instagram.com/share/r/_abc-1/"), "https://www.instagram.com/share/r/_abc-1/");
+        assert_eq!(extract("https://www.instagram.com/share/r/_abc-1/").unwrap().platform, Platform::Instagram);
     }
 
     #[test]
