@@ -1,0 +1,21 @@
+# Rust
+target/
+core/target/
+
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+key.properties
+*.jks
+*.keystore
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Rust libs built by cargo-ndk during the Gradle build
+app/src/main/jniLibs/

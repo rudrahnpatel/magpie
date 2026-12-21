@@ -1,0 +1,190 @@
+//! share2stik core: the app's rules and data, shared by the Android shell through one JNI call.
+//!
+//! The JNI surface is a single function, `NativeCore.call(method, argsJson) -> resultJson`, so
+//! adding a feature never touches JNI signatures. Results are `{"ok":true,"data":...}` or
+//! `{"ok":false,"error":"..."}`.
+
+pub mod clip;
+pub mod links;
+pub mod store;
+pub mod validate;
+pub mod waveform;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+
+fn arg<'a, T: Deserialize<'a>>(v: &'a Value, key: &str) -> Result<T, String> {
+    T::deserialize(v.get(key).unwrap_or(&Value::Null)).map_err(|e| format!("bad argument '{key}': {e}"))
+}
+
+fn opt<'a, T: Deserialize<'a>>(v: &'a Value, key: &str) -> Result<Option<T>, String> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(x) => T::deserialize(x).map(Some).map_err(|e| format!("bad argument '{key}': {e}")),
+    }
+}
+
+fn to_value<T: serde::Serialize>(t: T) -> Result<Value, String> {
+    serde_json::to_value(t).map_err(|e| e.to_string())
+}
+
+/// Runs one core method. Public so host tests (and any other shell) can use the same entry.
+pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
+    match method {
+        "limits" => Ok(json!({
+            "max_clip_s": clip::MAX_CLIP_S,
+            "min_clip_s": clip::MIN_CLIP_S,
+            "default_clip_s": clip::DEFAULT_CLIP_S,
+            "stickers_min": validate::STICKERS_MIN,
+            "stickers_max": validate::STICKERS_MAX,
+            "sticker_max_bytes": validate::STATIC_STICKER_MAX_BYTES,
+            "sound_max_bytes": validate::SOUND_MAX_BYTES,
+        })),
+        "extract_link" => to_value(links::extract(&arg::<String>(args, "text")?)),
+        "adjust_clip" => {
+            let handle: clip::Handle = arg(args, "handle")?;
+            to_value(clip::adjust(arg(args, "start")?, arg(args, "end")?, arg(args, "duration")?, handle))
+        }
+        "default_clip" => {
+            let duration: f64 = arg(args, "duration")?;
+            let start = match opt::<Vec<f32>>(args, "peaks")? {
+                Some(p) => clip::loudest_start(&p, duration, clip::DEFAULT_CLIP_S),
+                None => 0.0,
+            };
+            to_value(clip::default_range(duration, start))
+        }
+        "waveform" => {
+            let path: String = arg(args, "path")?;
+            let w = waveform::from_file(Path::new(&path), arg(args, "sample_rate")?, arg(args, "buckets")?)
+                .map_err(|e| format!("cannot read audio samples: {e}"))?;
+            Ok(json!({"peaks": w.peaks, "duration_s": w.duration_s}))
+        }
+        "check_sound" => {
+            let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
+            let max_ms = opt::<u64>(args, "max_ms")?.unwrap_or((clip::MAX_CLIP_S * 1000.0) as u64);
+            to_value(validate::check_opus(&b, max_ms)?)
+        }
+        "check_sticker" => {
+            let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
+            to_value(validate::check_static_sticker(&b)?)
+        }
+        "check_tray" => {
+            let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
+            to_value(validate::check_tray_png(&b)?)
+        }
+        _ => {
+            let root: String = arg(args, "root")?;
+            let st = store::Store::new(root);
+            match method {
+                "list_packs" => {
+                    let d = st.read()?;
+                    let packs: Vec<Value> = d
+                        .packs
+                        .iter()
+                        .map(|p| json!({"pack": p, "status": st.pack_status(p)}))
+                        .collect();
+                    Ok(json!({ "packs": packs }))
+                }
+                "create_pack" => to_value(st.create_pack(opt::<String>(args, "name")?.as_deref())?),
+                "rename_pack" => to_value(st.rename_pack(&arg::<String>(args, "pack")?, &arg::<String>(args, "name")?)?),
+                "delete_pack" => to_value(st.delete_pack(&arg::<String>(args, "pack")?)?),
+                "set_added" => to_value(st.set_added(&arg::<String>(args, "pack")?, arg(args, "added")?)?),
+                "add_sticker" => {
+                    let s: store::NewSticker = arg(args, "sticker")?;
+                    to_value(st.add_sticker(&arg::<String>(args, "pack")?, &s)?)
+                }
+                "delete_sticker" => to_value(st.delete_sticker(&arg::<String>(args, "pack")?, &arg::<String>(args, "sticker")?)?),
+                "pack_status" => to_value(st.status(&arg::<String>(args, "pack")?)?),
+                "asset_path" => to_value(
+                    st.asset_path(&arg::<String>(args, "pack")?, &arg::<String>(args, "file")?)
+                        .map(|p| p.to_string_lossy().into_owned()),
+                ),
+                _ => Err(format!("unknown method '{method}'")),
+            }
+        }
+    }
+}
+
+/// JSON in, JSON out; never panics across the FFI boundary.
+pub fn call_json(method: &str, args_json: &str) -> String {
+    let result = std::panic::catch_unwind(|| {
+        let args: Value = if args_json.trim().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(args_json).map_err(|e| format!("bad JSON arguments: {e}"))?
+        };
+        dispatch(method, &args)
+    });
+    let out = match result {
+        Ok(Ok(data)) => json!({"ok": true, "data": data}),
+        Ok(Err(e)) => json!({"ok": false, "error": e}),
+        Err(_) => json!({"ok": false, "error": format!("internal error in '{method}'")}),
+    };
+    out.to_string()
+}
+
+mod ffi {
+    use jni::objects::{JClass, JString};
+    use jni::sys::jstring;
+    use jni::JNIEnv;
+
+    /// `app.share2stik.core.NativeCore.call(String, String): String`
+    #[no_mangle]
+    pub extern "system" fn Java_app_share2stik_core_NativeCore_call<'l>(
+        mut env: JNIEnv<'l>,
+        _class: JClass<'l>,
+        method: JString<'l>,
+        args: JString<'l>,
+    ) -> jstring {
+        let method: String = env.get_string(&method).map(Into::into).unwrap_or_default();
+        let args: String = env.get_string(&args).map(Into::into).unwrap_or_default();
+        let out = super::call_json(&method, &args);
+        match env.new_string(out) {
+            Ok(s) => s.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(m: &str, a: Value) -> Value {
+        serde_json::from_str(&call_json(m, &a.to_string())).unwrap()
+    }
+
+    #[test]
+    fn envelope() {
+        let r = call("extract_link", json!({"text": "https://youtu.be/dQw4w9WgXcQ?si=1"}));
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["data"]["platform"], "youtube");
+        let r = call("nope", json!({"root": "/tmp/x"}));
+        assert_eq!(r["ok"], false);
+        let r: Value = serde_json::from_str(&call_json("adjust_clip", "{not json")).unwrap();
+        assert_eq!(r["ok"], false);
+        assert_eq!(call("limits", Value::Null)["data"]["max_clip_s"], 10.0);
+    }
+
+    #[test]
+    fn clip_calls() {
+        let r = call("adjust_clip", json!({"start": 0.0, "end": 30.0, "duration": 60.0, "handle": "end"}));
+        assert_eq!(r["data"], json!({"start": 20.0, "end": 30.0}));
+        let r = call("default_clip", json!({"duration": 60.0}));
+        assert_eq!(r["data"], json!({"start": 0.0, "end": 5.0}));
+    }
+
+    #[test]
+    fn store_calls() {
+        let root = std::env::temp_dir().join(format!("s2s_lib_{}", std::process::id()));
+        let r = call("create_pack", json!({"root": root, "name": null}));
+        assert_eq!(r["ok"], true, "{r}");
+        let id = r["data"]["identifier"].as_str().unwrap().to_string();
+        let l = call("list_packs", json!({"root": root}));
+        assert_eq!(l["data"]["packs"][0]["status"]["needs_more"], 3);
+        assert_eq!(call("pack_status", json!({"root": root, "pack": id}))["data"]["ready"], false);
+        assert_eq!(call("delete_pack", json!({"root": root, "pack": id}))["ok"], true);
+        std::fs::remove_dir_all(root).ok();
+    }
+}

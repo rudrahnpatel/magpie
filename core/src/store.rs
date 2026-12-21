@@ -1,0 +1,605 @@
+//! The sticker pack store: one `packs.json` plus one folder of files per pack.
+//!
+//! Layout under the root directory:
+//! ```text
+//! packs.json
+//! packs/<identifier>/tray.png
+//! packs/<identifier>/<sticker id>.webp
+//! packs/<identifier>/<sticker id>.opus
+//! ```
+//! Every change re-reads the JSON, applies the change and writes it back atomically
+//! (temp file + rename) under a process-wide lock, because the WhatsApp ContentProvider reads
+//! from binder threads while the UI writes.
+
+use crate::validate::{self, STICKERS_MAX, STICKERS_MIN};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+pub const DEFAULT_PUBLISHER: &str = "share2stik";
+pub const DEFAULT_EMOJI: &str = "🔊";
+pub const TRAY_FILE: &str = "tray.png";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StoreData {
+    #[serde(default)]
+    pub packs: Vec<Pack>,
+    /// Numbering for default names ("My sounds 1", "My sounds 2", ...).
+    #[serde(default = "one")]
+    pub next_pack_number: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Pack {
+    pub identifier: String,
+    pub name: String,
+    pub publisher: String,
+    pub tray_image_file: Option<String>,
+    /// Bumped on every change so WhatsApp refetches the pack.
+    pub image_data_version: u64,
+    /// Set once the user has sent the pack to WhatsApp (the UI then says "Update in WhatsApp").
+    #[serde(default)]
+    pub added_to_whatsapp: bool,
+    pub created_at: u64,
+    #[serde(default)]
+    pub stickers: Vec<Sticker>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Sticker {
+    pub id: String,
+    pub image_file: String,
+    pub sound_file: Option<String>,
+    pub emojis: Vec<String>,
+    #[serde(default)]
+    pub accessibility_text: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// Some(id of the real sticker) for a Quick-add filler: same sound, neighbouring frame.
+    #[serde(default)]
+    pub variant_of: Option<String>,
+    #[serde(default)]
+    pub duration_ms: u64,
+    pub created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PackStatus {
+    pub identifier: String,
+    pub sticker_count: usize,
+    pub variant_count: usize,
+    /// True when the pack can be sent to WhatsApp right now.
+    pub ready: bool,
+    /// How many more stickers are needed (0 when ready or when other issues block it).
+    pub needs_more: usize,
+    pub issues: Vec<String>,
+}
+
+/// Input for adding a sticker. Source files are moved into the pack folder.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewSticker {
+    pub image_path: String,
+    pub sound_path: String,
+    /// Tray icon candidate (96x96 PNG); used only if the pack has no tray yet.
+    #[serde(default)]
+    pub tray_path: Option<String>,
+    #[serde(default)]
+    pub emojis: Vec<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
+    /// Quick add: extra images (neighbouring frames) to fill the pack up to 3 with variants.
+    #[serde(default)]
+    pub variant_image_paths: Vec<String>,
+    /// The app's clip limit in ms, checked against the sound file.
+    pub max_sound_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AddResult {
+    pub pack: Pack,
+    pub sticker_id: String,
+    pub variants_added: usize,
+    pub variants_removed: usize,
+    pub warnings: Vec<String>,
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn new_id(prefix: &str) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let c = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}{}", to_base36(crate::links::fnv1a(&[n.to_le_bytes(), c.to_le_bytes()].concat()) >> 12))
+}
+
+fn to_base36(mut n: u64) -> String {
+    const D: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut s = Vec::new();
+    loop {
+        s.push(D[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap()
+}
+
+/// Moves a file, falling back to copy + delete across filesystems (cache → files dir).
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    fs::copy(from, to)?;
+    fs::remove_file(from).ok();
+    Ok(())
+}
+
+impl Store {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Store { root: root.into() }
+    }
+
+    fn json_path(&self) -> PathBuf {
+        self.root.join("packs.json")
+    }
+
+    pub fn pack_dir(&self, id: &str) -> PathBuf {
+        self.root.join("packs").join(id)
+    }
+
+    pub fn load(&self) -> Result<StoreData, String> {
+        match fs::read(self.json_path()) {
+            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("packs.json is damaged: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StoreData { packs: vec![], next_pack_number: 1 }),
+            Err(e) => Err(format!("cannot read packs.json: {e}")),
+        }
+    }
+
+    fn save(&self, d: &StoreData) -> Result<(), String> {
+        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let tmp = self.root.join("packs.json.tmp");
+        let bytes = serde_json::to_vec_pretty(d).map_err(|e| e.to_string())?;
+        fs::write(&tmp, bytes).map_err(|e| format!("cannot write packs.json: {e}"))?;
+        fs::rename(&tmp, self.json_path()).map_err(|e| format!("cannot write packs.json: {e}"))
+    }
+
+    fn edit<T>(&self, f: impl FnOnce(&mut StoreData) -> Result<T, String>) -> Result<T, String> {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut d = self.load()?;
+        let out = f(&mut d)?;
+        self.save(&d)?;
+        Ok(out)
+    }
+
+    pub fn read(&self) -> Result<StoreData, String> {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        self.load()
+    }
+
+    pub fn create_pack(&self, name: Option<&str>) -> Result<Pack, String> {
+        self.edit(|d| {
+            let default_name = format!("My sounds {}", d.next_pack_number);
+            let name = validate::sanitize_pack_string(name.unwrap_or(""), &default_name);
+            d.next_pack_number += 1;
+            let pack = Pack {
+                identifier: new_id("pack_"),
+                name,
+                publisher: DEFAULT_PUBLISHER.into(),
+                tray_image_file: None,
+                image_data_version: 1,
+                added_to_whatsapp: false,
+                created_at: now_ms(),
+                stickers: vec![],
+            };
+            fs::create_dir_all(self.pack_dir(&pack.identifier)).map_err(|e| e.to_string())?;
+            d.packs.push(pack.clone());
+            Ok(pack)
+        })
+    }
+
+    pub fn rename_pack(&self, id: &str, name: &str) -> Result<Pack, String> {
+        self.edit(|d| {
+            let p = find_mut(d, id)?;
+            p.name = validate::sanitize_pack_string(name, &p.name.clone());
+            p.image_data_version += 1;
+            Ok(p.clone())
+        })
+    }
+
+    pub fn delete_pack(&self, id: &str) -> Result<(), String> {
+        self.edit(|d| {
+            let before = d.packs.len();
+            d.packs.retain(|p| p.identifier != id);
+            if d.packs.len() == before {
+                return Err(format!("no pack {id}"));
+            }
+            fs::remove_dir_all(self.pack_dir(id)).ok();
+            Ok(())
+        })
+    }
+
+    pub fn set_added(&self, id: &str, added: bool) -> Result<Pack, String> {
+        self.edit(|d| {
+            let p = find_mut(d, id)?;
+            p.added_to_whatsapp = added;
+            Ok(p.clone())
+        })
+    }
+
+    /// Validates the new files, moves them into the pack, then:
+    /// - drops one Quick-add variant if the pack already has 3+ stickers with variants among them
+    ///   (real stickers replace fillers, never going below 3);
+    /// - adds variants from `variant_image_paths` until the pack has 3 stickers (Quick add).
+    pub fn add_sticker(&self, pack_id: &str, s: &NewSticker) -> Result<AddResult, String> {
+        // Check files before taking the lock: reading them can be slow.
+        let image = fs::read(&s.image_path).map_err(|e| format!("cannot read sticker image: {e}"))?;
+        validate::check_static_sticker(&image)?;
+        let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
+        let sound_info = validate::check_opus(&sound, s.max_sound_ms)?;
+        let mut warnings: Vec<String> = sound_info.warning.clone().into_iter().collect();
+        let emojis = if s.emojis.is_empty() { vec![DEFAULT_EMOJI.to_string()] } else { s.emojis.clone() };
+        validate::check_emojis(&emojis)?;
+        let mut variant_images = Vec::new();
+        for p in &s.variant_image_paths {
+            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_static_sticker(&b).map(|_| ())) {
+                Ok(()) => variant_images.push(p.clone()),
+                Err(e) => warnings.push(format!("skipped a variant image: {e}")),
+            }
+        }
+        let tray_ok = match &s.tray_path {
+            Some(t) => fs::read(t).map_err(|e| e.to_string()).and_then(|b| validate::check_tray_png(&b).map(|_| ())).is_ok(),
+            None => false,
+        };
+        let title = s.title.as_ref().map(|t| t.chars().take(80).collect::<String>());
+        let a11y = title.as_ref().map(|t| format!("Sound sticker: {t}").chars().take(validate::A11Y_MAX_CHARS).collect());
+
+        self.edit(|d| {
+            let dir = self.pack_dir(pack_id);
+            let pack = find_mut(d, pack_id)?;
+            if pack.stickers.len() >= STICKERS_MAX && !pack.stickers.iter().any(|x| x.variant_of.is_some()) {
+                return Err(format!("this pack is full ({STICKERS_MAX} stickers); pick or create another pack"));
+            }
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let id = new_id("s_");
+            let image_file = format!("{id}.webp");
+            let sound_file = format!("{id}.opus");
+            validate::check_file_name(&image_file, ".webp")?;
+            validate::check_file_name(&sound_file, ".opus")?;
+            move_file(Path::new(&s.image_path), &dir.join(&image_file)).map_err(|e| format!("cannot store sticker: {e}"))?;
+            move_file(Path::new(&s.sound_path), &dir.join(&sound_file)).map_err(|e| format!("cannot store sound: {e}"))?;
+            if tray_ok && (pack.tray_image_file.is_none() || !dir.join(TRAY_FILE).exists()) {
+                if move_file(Path::new(s.tray_path.as_ref().unwrap()), &dir.join(TRAY_FILE)).is_ok() {
+                    pack.tray_image_file = Some(TRAY_FILE.into());
+                }
+            }
+            let created = now_ms();
+            pack.stickers.push(Sticker {
+                id: id.clone(),
+                image_file,
+                sound_file: Some(sound_file.clone()),
+                emojis: emojis.clone(),
+                accessibility_text: a11y.clone(),
+                title: title.clone(),
+                source_url: s.source_url.clone(),
+                variant_of: None,
+                duration_ms: sound_info.duration_ms,
+                created_at: created,
+            });
+
+            // A real sticker replaces one filler, keeping at least 3.
+            let mut removed = 0;
+            if pack.stickers.len() > STICKERS_MIN || pack.stickers.len() > STICKERS_MAX {
+                if let Some(pos) = pack.stickers.iter().position(|x| x.variant_of.is_some()) {
+                    let v = pack.stickers.remove(pos);
+                    remove_sticker_files(&dir, &v);
+                    removed = 1;
+                }
+            }
+
+            // Quick add: fill up to 3 with variants of the new sticker.
+            let mut added = 0;
+            for (i, img) in variant_images.iter().enumerate() {
+                if pack.stickers.len() >= STICKERS_MIN {
+                    break;
+                }
+                let vid = new_id("v_");
+                let vimg = format!("{vid}.webp");
+                let vsnd = format!("{vid}.opus");
+                if move_file(Path::new(img), &dir.join(&vimg)).is_err() {
+                    continue;
+                }
+                // Distinct sound file per sticker: some WhatsApp builds dedupe by file name.
+                if fs::copy(dir.join(&sound_file), dir.join(&vsnd)).is_err() {
+                    fs::remove_file(dir.join(&vimg)).ok();
+                    continue;
+                }
+                let mut vemojis = emojis.clone();
+                if vemojis.len() < validate::EMOJI_MAX && !vemojis.iter().any(|e| e == "🔁") {
+                    vemojis.push("🔁".into());
+                }
+                pack.stickers.push(Sticker {
+                    id: vid,
+                    image_file: vimg,
+                    sound_file: Some(vsnd),
+                    emojis: vemojis,
+                    accessibility_text: Some(
+                        format!("Variant {} of {}", i + 1, title.as_deref().unwrap_or("a sound sticker"))
+                            .chars()
+                            .take(validate::A11Y_MAX_CHARS)
+                            .collect(),
+                    ),
+                    title: title.as_ref().map(|t| format!("{t} (variant {})", i + 1)),
+                    source_url: s.source_url.clone(),
+                    variant_of: Some(id.clone()),
+                    duration_ms: sound_info.duration_ms,
+                    created_at: created,
+                });
+                added += 1;
+            }
+            // Clean leftovers we didn't use.
+            for img in variant_images.iter().skip(added) {
+                fs::remove_file(img).ok();
+            }
+            pack.image_data_version += 1;
+            Ok(AddResult { pack: pack.clone(), sticker_id: id, variants_added: added, variants_removed: removed, warnings: warnings.clone() })
+        })
+    }
+
+    pub fn delete_sticker(&self, pack_id: &str, sticker_id: &str) -> Result<Pack, String> {
+        self.edit(|d| {
+            let dir = self.pack_dir(pack_id);
+            let pack = find_mut(d, pack_id)?;
+            let pos = pack.stickers.iter().position(|x| x.id == sticker_id).ok_or("no such sticker")?;
+            let s = pack.stickers.remove(pos);
+            remove_sticker_files(&dir, &s);
+            pack.image_data_version += 1;
+            Ok(pack.clone())
+        })
+    }
+
+    pub fn status(&self, pack_id: &str) -> Result<PackStatus, String> {
+        let d = self.read()?;
+        let p = d.packs.iter().find(|p| p.identifier == pack_id).ok_or(format!("no pack {pack_id}"))?;
+        Ok(self.pack_status(p))
+    }
+
+    pub fn pack_status(&self, p: &Pack) -> PackStatus {
+        let dir = self.pack_dir(&p.identifier);
+        let mut issues = Vec::new();
+        let n = p.stickers.len();
+        for (what, s) in [("pack id", &p.identifier), ("pack name", &p.name), ("publisher", &p.publisher)] {
+            if let Err(e) = validate::check_pack_string(what, s) {
+                issues.push(e);
+            }
+        }
+        if n > STICKERS_MAX {
+            issues.push(format!("a pack can hold at most {STICKERS_MAX} stickers"));
+        }
+        match &p.tray_image_file {
+            None if n > 0 => issues.push("tray icon is missing".into()),
+            Some(t) => match fs::read(dir.join(t)) {
+                Ok(b) => {
+                    if let Err(e) = validate::check_tray_png(&b) {
+                        issues.push(e)
+                    }
+                }
+                Err(_) => issues.push("tray icon file is missing".into()),
+            },
+            None => {}
+        }
+        for s in &p.stickers {
+            match fs::read(dir.join(&s.image_file)) {
+                Ok(b) => {
+                    if let Err(e) = validate::check_static_sticker(&b) {
+                        issues.push(format!("{}: {e}", s.image_file));
+                    }
+                }
+                Err(_) => issues.push(format!("{} is missing", s.image_file)),
+            }
+            if let Some(snd) = &s.sound_file {
+                match fs::read(dir.join(snd)) {
+                    Ok(b) => {
+                        if let Err(e) = validate::check_opus(&b, validate::SOUND_MAX_MS) {
+                            issues.push(format!("{snd}: {e}"));
+                        }
+                    }
+                    Err(_) => issues.push(format!("{snd} is missing")),
+                }
+            }
+            if let Err(e) = validate::check_emojis(&s.emojis) {
+                issues.push(e);
+            }
+        }
+        let needs_more = STICKERS_MIN.saturating_sub(n);
+        PackStatus {
+            identifier: p.identifier.clone(),
+            sticker_count: n,
+            variant_count: p.stickers.iter().filter(|s| s.variant_of.is_some()).count(),
+            ready: needs_more == 0 && issues.is_empty(),
+            needs_more,
+            issues,
+        }
+    }
+
+    /// Path of an asset WhatsApp asked for, only if it belongs to the pack (tray, image or sound).
+    pub fn asset_path(&self, pack_id: &str, file: &str) -> Option<PathBuf> {
+        if file.contains('/') || file.contains("..") || pack_id.contains('/') || pack_id.contains("..") {
+            return None;
+        }
+        let d = self.read().ok()?;
+        let p = d.packs.iter().find(|p| p.identifier == pack_id)?;
+        let known = p.tray_image_file.as_deref() == Some(file)
+            || p.stickers.iter().any(|s| s.image_file == file || s.sound_file.as_deref() == Some(file));
+        known.then(|| self.pack_dir(pack_id).join(file)).filter(|p| p.exists())
+    }
+}
+
+fn find_mut<'a>(d: &'a mut StoreData, id: &str) -> Result<&'a mut Pack, String> {
+    d.packs.iter_mut().find(|p| p.identifier == id).ok_or(format!("no pack {id}"))
+}
+
+fn remove_sticker_files(dir: &Path, s: &Sticker) {
+    fs::remove_file(dir.join(&s.image_file)).ok();
+    if let Some(snd) = &s.sound_file {
+        fs::remove_file(dir.join(snd)).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::validate::fixtures::*;
+
+    struct Tmp(PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).ok();
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
+        let p = std::env::temp_dir().join(format!("s2s_{name}_{}_{}", std::process::id(), new_id("")));
+        fs::create_dir_all(&p).unwrap();
+        Tmp(p)
+    }
+
+    /// Writes fresh source files (they are moved into the store) and returns the request.
+    fn sticker(dir: &Path, n: usize, variants: usize) -> NewSticker {
+        let w = |name: String, bytes: Vec<u8>| {
+            let p = dir.join(name);
+            fs::write(&p, bytes).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        NewSticker {
+            image_path: w(format!("img{n}.webp"), webp_vp8x(512, 512, false, 3000 + n)),
+            sound_path: w(format!("snd{n}.opus"), opus(1, 4000, 9000)),
+            tray_path: Some(w(format!("tray{n}.png"), png(96, 96, 2000))),
+            emojis: vec![],
+            title: Some(format!("clip {n}")),
+            source_url: None,
+            variant_image_paths: (0..variants).map(|v| w(format!("var{n}_{v}.webp"), webp_vp8x(512, 512, false, 2500 + v))).collect(),
+            max_sound_ms: 10_000,
+        }
+    }
+
+    #[test]
+    fn create_add_delete() {
+        let t = tmp("store");
+        let src = tmp("src");
+        let st = Store::new(&t.0);
+        let p = st.create_pack(None).unwrap();
+        assert_eq!(p.name, "My sounds 1");
+        assert_eq!(st.create_pack(Some("Gaana 🎵")).unwrap().name, "Gaana");
+        assert_eq!(st.create_pack(Some("")).unwrap().name, "My sounds 3");
+
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 1, 0)).unwrap();
+        assert_eq!(r.pack.stickers.len(), 1);
+        assert_eq!(r.pack.image_data_version, 2);
+        assert_eq!(r.pack.tray_image_file.as_deref(), Some(TRAY_FILE));
+        assert_eq!(r.pack.stickers[0].emojis, vec![DEFAULT_EMOJI.to_string()]);
+        let s = st.status(&p.identifier).unwrap();
+        assert!(!s.ready);
+        assert_eq!(s.needs_more, 2);
+        assert!(s.issues.is_empty(), "{:?}", s.issues);
+
+        st.add_sticker(&p.identifier, &sticker(&src.0, 2, 0)).unwrap();
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 3, 0)).unwrap();
+        assert!(st.status(&p.identifier).unwrap().ready);
+        let first = &r.pack.stickers[0];
+        assert!(st.asset_path(&p.identifier, &first.image_file).is_some());
+        assert!(st.asset_path(&p.identifier, "packs.json").is_none());
+        assert!(st.asset_path(&p.identifier, "../packs.json").is_none());
+
+        let pk = st.delete_sticker(&p.identifier, &first.id).unwrap();
+        assert_eq!(pk.stickers.len(), 2);
+        assert_eq!(pk.image_data_version, 5);
+        assert!(!st.pack_dir(&p.identifier).join(&first.image_file).exists());
+
+        st.delete_pack(&p.identifier).unwrap();
+        assert!(!st.pack_dir(&p.identifier).exists());
+        assert_eq!(st.read().unwrap().packs.len(), 2);
+    }
+
+    #[test]
+    fn rejects_bad_files_without_touching_store() {
+        let t = tmp("bad");
+        let src = tmp("badsrc");
+        let st = Store::new(&t.0);
+        let p = st.create_pack(None).unwrap();
+        let mut s = sticker(&src.0, 1, 0);
+        fs::write(&s.sound_path, opus(2, 3000, 9000)).unwrap();
+        assert!(st.add_sticker(&p.identifier, &s).unwrap_err().contains("mono"));
+        s = sticker(&src.0, 2, 0);
+        s.max_sound_ms = 5000;
+        fs::write(&s.sound_path, opus(1, 7000, 9000)).unwrap();
+        assert!(st.add_sticker(&p.identifier, &s).is_err());
+        assert!(st.read().unwrap().packs[0].stickers.is_empty());
+        assert!(st.add_sticker("nope", &sticker(&src.0, 3, 0)).is_err());
+    }
+
+    #[test]
+    fn quick_add_variants_then_replaced() {
+        let t = tmp("quick");
+        let src = tmp("quicksrc");
+        let st = Store::new(&t.0);
+        let p = st.create_pack(None).unwrap();
+
+        // One sticker + 2 variants: pack is ready at once.
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 1, 3)).unwrap();
+        assert_eq!(r.variants_added, 2);
+        assert_eq!(r.pack.stickers.len(), 3);
+        let status = st.status(&p.identifier).unwrap();
+        assert!(status.ready, "{:?}", status.issues);
+        assert_eq!(status.variant_count, 2);
+        let v = &r.pack.stickers[1];
+        assert_eq!(v.variant_of.as_deref(), Some(r.sticker_id.as_str()));
+        assert_ne!(v.sound_file, r.pack.stickers[0].sound_file);
+        assert!(v.emojis.contains(&"🔁".to_string()));
+        // The unused third variant image was cleaned up.
+        assert!(!Path::new(&src.0.join("var1_2.webp")).exists());
+
+        // Each real sticker replaces one variant, count stays 3.
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 2, 0)).unwrap();
+        assert_eq!((r.pack.stickers.len(), r.variants_removed), (3, 1));
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 3, 0)).unwrap();
+        assert_eq!((r.pack.stickers.len(), r.variants_removed), (3, 1));
+        assert!(r.pack.stickers.iter().all(|s| s.variant_of.is_none()));
+        // No variants left: the pack grows.
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 4, 0)).unwrap();
+        assert_eq!((r.pack.stickers.len(), r.variants_removed), (4, 0));
+        let files = fs::read_dir(st.pack_dir(&p.identifier)).unwrap().count();
+        assert_eq!(files, 4 * 2 + 1);
+    }
+
+    #[test]
+    fn quick_add_into_pack_with_two() {
+        let t = tmp("quick2");
+        let src = tmp("quick2src");
+        let st = Store::new(&t.0);
+        let p = st.create_pack(None).unwrap();
+        st.add_sticker(&p.identifier, &sticker(&src.0, 1, 0)).unwrap();
+        let r = st.add_sticker(&p.identifier, &sticker(&src.0, 2, 3)).unwrap();
+        assert_eq!((r.pack.stickers.len(), r.variants_added), (3, 1));
+    }
+}
