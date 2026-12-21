@@ -22,3 +22,5 @@ panic = "unwind"
 
 [dev-dependencies]
 image-webp = "0.2.5"
+proptest = "1.12.0"
+tempfile = "3.27.0"

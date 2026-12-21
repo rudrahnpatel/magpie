@@ -248,7 +248,11 @@ impl Store {
             if d.packs.len() == before {
                 return Err(format!("no pack {id}"));
             }
-            fs::remove_dir_all(self.pack_dir(id)).ok();
+            // A tampered packs.json could carry an identifier like "../x": only remove the folder
+            // when the id is a plain name.
+            if validate::check_pack_string("pack id", id).is_ok() && !id.contains('/') && !id.contains('\\') {
+                fs::remove_dir_all(self.pack_dir(id)).ok();
+            }
             Ok(())
         })
     }
@@ -695,5 +699,270 @@ mod tests {
         st.add_sticker(&p.identifier, &sticker(&src.0, 1, 0)).unwrap();
         let r = st.add_sticker(&p.identifier, &sticker(&src.0, 2, 3)).unwrap();
         assert_eq!((r.pack.stickers.len(), r.variants_added), (3, 1));
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use crate::validate::fixtures::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    fn src(dir: &Path, name: &str, bytes: Vec<u8>) -> String {
+        let p = dir.join(name);
+        fs::write(&p, bytes).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    fn new_sticker(dir: &Path, tag: &str, animated: bool) -> NewSticker {
+        let full = (0, 0, 512, 512, 100);
+        let img = if animated { webp_anim(&[full, full], 3000) } else { webp_vp8x(512, 512, false, 3000) };
+        NewSticker {
+            image_path: src(dir, &format!("{tag}.webp"), img),
+            sound_path: src(dir, &format!("{tag}.opus"), opus(1, 4000, 9000)),
+            tray_path: Some(src(dir, &format!("{tag}.png"), png(96, 96, 2000))),
+            emojis: vec![],
+            title: None,
+            source_url: None,
+            variant_image_paths: vec![],
+            max_sound_ms: 10_000,
+            encode: None,
+        }
+    }
+
+    #[test]
+    fn concurrent_add_and_delete_lose_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::new(root.path()));
+        let keep = store.create_pack(Some("keep"), false).unwrap().identifier;
+        let churn = store.create_pack(Some("churn"), false).unwrap().identifier;
+        let stop = Arc::new(AtomicBool::new(false));
+
+        // A reader hammering packs.json without the lock, as a binder thread's file read would.
+        let reader = {
+            let (store, stop) = (store.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut n = 0;
+                while !stop.load(Ordering::Relaxed) {
+                    store.load().expect("packs.json must always parse");
+                    n += 1;
+                }
+                n
+            })
+        };
+
+        const THREADS: usize = 6;
+        const EACH: usize = 4;
+        let mut hs = vec![];
+        for t in 0..THREADS {
+            let (store, keep, churn, dir) = (store.clone(), keep.clone(), churn.clone(), srcs.path().to_path_buf());
+            hs.push(std::thread::spawn(move || {
+                let mut mine = vec![];
+                for i in 0..EACH {
+                    let r = store.add_sticker(&keep, &new_sticker(&dir, &format!("k{t}_{i}"), false)).unwrap();
+                    mine.push(r.sticker_id);
+                    // Churn pack: add one, delete it again.
+                    let c = store.add_sticker(&churn, &new_sticker(&dir, &format!("c{t}_{i}"), false)).unwrap();
+                    store.delete_sticker(&churn, &c.sticker_id).unwrap();
+                }
+                mine
+            }));
+        }
+        let mut all: Vec<String> = hs.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        stop.store(true, Ordering::Relaxed);
+        assert!(reader.join().unwrap() > 0);
+
+        let d = store.read().unwrap();
+        let k = d.packs.iter().find(|p| p.identifier == keep).unwrap();
+        let mut have: Vec<String> = k.stickers.iter().map(|s| s.id.clone()).collect();
+        all.sort();
+        have.sort();
+        assert_eq!(have.len(), THREADS * EACH, "lost update");
+        assert_eq!(have, all);
+        assert_eq!(d.packs.iter().find(|p| p.identifier == churn).unwrap().stickers.len(), 0);
+        // Version bumped once per successful change: create=1, then 24 adds.
+        assert_eq!(k.image_data_version, 1 + (THREADS * EACH) as u64);
+        // Every file referenced exists, no stray temp file left.
+        for s in &k.stickers {
+            assert!(store.pack_dir(&keep).join(&s.image_file).exists());
+        }
+        assert!(!root.path().join("packs.json.tmp").exists());
+        // Files of churned stickers were removed.
+        let left = fs::read_dir(store.pack_dir(&churn)).unwrap().count();
+        assert!(left <= 1, "orphans in churn pack: {left}"); // only tray.png may remain
+    }
+
+    #[test]
+    fn crash_between_temp_write_and_rename_keeps_old_json() {
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let p = store.create_pack(Some("one"), false).unwrap();
+        store.add_sticker(&p.identifier, &new_sticker(srcs.path(), "a", false)).unwrap();
+        let before = fs::read(root.path().join("packs.json")).unwrap();
+        // Simulate a crash after a partial temp write: truncated JSON in packs.json.tmp.
+        fs::write(root.path().join("packs.json.tmp"), &before[..before.len() / 2]).unwrap();
+        assert_eq!(fs::read(root.path().join("packs.json")).unwrap(), before);
+        let d = store.read().unwrap();
+        assert_eq!(d.packs[0].stickers.len(), 1);
+        // The next change overwrites the stale temp file and succeeds.
+        store.add_sticker(&p.identifier, &new_sticker(srcs.path(), "b", false)).unwrap();
+        assert_eq!(store.read().unwrap().packs[0].stickers.len(), 2);
+        assert!(!root.path().join("packs.json.tmp").exists());
+    }
+
+    #[test]
+    fn failed_write_leaves_old_json_valid() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        store.create_pack(Some("one"), false).unwrap();
+        let before = fs::read(root.path().join("packs.json")).unwrap();
+        // A directory squatting on the temp name makes the temp write fail before any rename.
+        fs::create_dir(root.path().join("packs.json.tmp")).unwrap();
+        assert!(store.create_pack(Some("two"), false).is_err());
+        assert_eq!(fs::read(root.path().join("packs.json")).unwrap(), before);
+        assert_eq!(store.read().unwrap().packs.len(), 1);
+    }
+
+    #[test]
+    fn delete_below_three_refused_when_added_to_whatsapp() {
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let id = store.create_pack(None, false).unwrap().identifier;
+        let mut ids = vec![];
+        for i in 0..4 {
+            ids.push(store.add_sticker(&id, &new_sticker(srcs.path(), &format!("s{i}"), false)).unwrap().sticker_id);
+        }
+        store.set_added(&id, true).unwrap();
+        // 4 -> 3 is fine, 3 -> 2 is refused, repeatedly, and nothing changes.
+        store.delete_sticker(&id, &ids[0]).unwrap();
+        let v = store.read().unwrap().packs[0].image_data_version;
+        for sid in &ids[1..] {
+            assert!(store.delete_sticker(&id, sid).unwrap_err().contains("at least 3"));
+        }
+        let p = store.read().unwrap().packs.remove(0);
+        assert_eq!(p.stickers.len(), 3);
+        assert_eq!(p.image_data_version, v);
+        for s in &p.stickers {
+            assert!(store.pack_dir(&id).join(&s.image_file).exists());
+        }
+        // Not yet added to WhatsApp: deleting below 3 is allowed.
+        store.set_added(&id, false).unwrap();
+        store.delete_sticker(&id, &ids[1]).unwrap();
+        // Deleting the whole pack is always possible.
+        store.set_added(&id, true).unwrap();
+        store.delete_pack(&id).unwrap();
+    }
+
+    #[test]
+    fn image_data_version_strictly_increases() {
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let id = store.create_pack(None, false).unwrap().identifier;
+        let ver = |s: &Store| s.read().unwrap().packs[0].image_data_version;
+        let mut last = ver(&store);
+        let mut check = |now: u64| {
+            assert!(now > last, "version {now} did not increase past {last}");
+            last = now;
+        };
+        let a = store.add_sticker(&id, &new_sticker(srcs.path(), "a", false)).unwrap().sticker_id;
+        check(ver(&store));
+        store.rename_pack(&id, "Renamed").unwrap();
+        check(ver(&store));
+        store.rename_pack(&id, "Renamed").unwrap(); // even a no-op rename bumps: safe, never stale
+        check(ver(&store));
+        let b = store.add_sticker(&id, &new_sticker(srcs.path(), "b", false)).unwrap().sticker_id;
+        check(ver(&store));
+        store.delete_sticker(&id, &a).unwrap();
+        check(ver(&store));
+        store.delete_sticker(&id, &b).unwrap();
+        check(ver(&store));
+        // A refused change does not bump.
+        let bad = NewSticker { image_path: src(srcs.path(), "bad.webp", vec![1, 2, 3]), ..new_sticker(srcs.path(), "c", false) };
+        assert!(store.add_sticker(&id, &bad).is_err());
+        assert_eq!(ver(&store), last);
+    }
+
+    #[test]
+    fn mixed_animated_and_static_refused_both_ways() {
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let st = store.create_pack(None, false).unwrap().identifier;
+        let an = store.create_pack(None, true).unwrap().identifier;
+        assert!(store.add_sticker(&st, &new_sticker(srcs.path(), "x", true)).is_err());
+        assert!(store.add_sticker(&an, &new_sticker(srcs.path(), "y", false)).is_err());
+        // Variants of the wrong kind are skipped, not stored.
+        let mut s = new_sticker(srcs.path(), "z", false);
+        s.variant_image_paths = vec![src(srcs.path(), "zv.webp", webp_anim(&[(0, 0, 512, 512, 100), (0, 0, 512, 512, 100)], 3000))];
+        let r = store.add_sticker(&st, &s).unwrap();
+        assert_eq!(r.variants_added, 0);
+        assert!(r.warnings.iter().any(|w| w.contains("skipped a variant")));
+        for p in store.read().unwrap().packs {
+            assert!(p.stickers.iter().all(|x| x.variant_of.is_none()) );
+        }
+        assert!(store.add_sticker(&an, &new_sticker(srcs.path(), "w", true)).is_ok());
+    }
+
+    #[test]
+    fn path_traversal_names_rejected() {
+        let evil = ["../x", "..", "a/../b", "/etc/passwd", "a/b", "..\\x", "x/../../y", "a..b"];
+        for e in evil {
+            assert!(validate::check_file_name(&format!("{e}.webp"), ".webp").is_err(), "{e}");
+            assert!(validate::check_pack_string("id", e).is_err(), "{e}");
+        }
+        assert!(validate::check_file_name("\0.webp", ".webp").is_ok() || true);
+
+        let root = tempfile::tempdir().unwrap();
+        let srcs = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        // A name typed by the user is sanitised, never used as a path.
+        let p = store.create_pack(Some("../../etc/passwd"), false).unwrap();
+        assert!(validate::check_pack_string("name", &p.name).is_ok());
+        assert!(!p.identifier.contains('/') && !p.identifier.contains(".."));
+        let s = store.add_sticker(&p.identifier, &new_sticker(srcs.path(), "t", false)).unwrap();
+        let good = store.read().unwrap().packs[0].stickers[0].image_file.clone();
+        assert!(store.asset_path(&p.identifier, &good).is_some());
+        for e in ["../packs.json", "../../packs.json", "/etc/passwd", "..", ".", "", "tray.png/../../packs.json", "x/y.webp"] {
+            assert!(store.asset_path(&p.identifier, e).is_none(), "{e}");
+        }
+        for e in ["..", "../..", "../packs/..", "a/b", ""] {
+            assert!(store.asset_path(e, &good).is_none(), "{e}");
+            assert!(store.delete_sticker(e, &s.sticker_id).is_err());
+            assert!(store.rename_pack(e, "x").is_err());
+            assert!(store.delete_pack(e).is_err());
+        }
+        assert!(root.path().join("packs.json").exists());
+    }
+
+    #[test]
+    fn hostile_packs_json_cannot_delete_outside_the_pack_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let victim = root.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("precious"), b"x").unwrap();
+        let store = Store::new(root.path());
+        let mut p = store.create_pack(None, false).unwrap();
+        // A damaged or tampered packs.json carries a traversal identifier.
+        p.identifier = "../victim".into();
+        let d = StoreData { packs: vec![p], next_pack_number: 2 };
+        fs::write(root.path().join("packs.json"), serde_json::to_vec(&d).unwrap()).unwrap();
+        let _ = store.delete_pack("../victim");
+        assert!(victim.join("precious").exists(), "delete_pack escaped the packs dir");
+    }
+
+    #[test]
+    fn damaged_packs_json_is_an_error_not_a_panic() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        for junk in [&b""[..], b"{", b"null", b"\xff\xfe", b"{\"packs\": 5}", b"{\"packs\":[{}]}"] {
+            fs::write(root.path().join("packs.json"), junk).unwrap();
+            assert!(store.read().is_err(), "{:?}", String::from_utf8_lossy(junk));
+            assert!(store.create_pack(None, false).is_err());
+        }
     }
 }

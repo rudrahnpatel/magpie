@@ -10,6 +10,9 @@ pub const ANIMATED_STICKER_MAX_BYTES: u64 = 500 * 1024;
 pub const ANIMATED_FRAME_MIN_MS: u32 = 8;
 /// ... and the whole animation at most 10 s.
 pub const ANIMATED_TOTAL_MAX_MS: u64 = 10_000;
+/// Upper bound on ANMF frames we will collect (10 s at the 8 ms minimum is 1250); bounds memory
+/// for hostile files.
+pub const ANIMATED_MAX_FRAMES: usize = 5_000;
 pub const STICKER_SIDE: u32 = 512;
 pub const TRAY_MAX_BYTES: u64 = 50 * 1024;
 pub const TRAY_SIDE_MIN: u32 = 24;
@@ -145,6 +148,9 @@ pub fn anim_info(b: &[u8]) -> Result<AnimInfo, String> {
                 if size < 16 {
                     return Err("broken ANMF frame".into());
                 }
+                if frames.len() >= ANIMATED_MAX_FRAMES {
+                    return Err("animated WebP has too many frames".into());
+                }
                 frames.push(AnimFrame {
                     x: u24le(b, data) * 2,
                     y: u24le(b, data + 3) * 2,
@@ -261,7 +267,7 @@ pub fn check_opus(b: &[u8], max_ms: u64) -> Result<SoundInfo, String> {
             // -1 means "no packet ends on this page": keep looking at earlier pages.
             if granule != u64::MAX {
                 if granule > pre_skip {
-                    duration_ms = Some((granule - pre_skip) * 1000 / 48_000);
+                    duration_ms = Some(((granule - pre_skip) as u128 * 1000 / 48_000) as u64);
                 }
                 break;
             }
@@ -544,5 +550,155 @@ mod tests {
         assert!(check_emojis(&["🔊".into()]).is_ok());
         assert!(check_emojis(&[]).is_err());
         assert!(check_emojis(&["a".into(), "b".into(), "c".into(), "d".into()]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::fixtures::*;
+    use super::*;
+    use proptest::prelude::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// Every parser, on arbitrary bytes: must return (Ok or Err), never panic.
+    fn run_all(b: &[u8]) {
+        let _ = webp_info(b);
+        let _ = anim_info(b);
+        let _ = check_static_sticker(b);
+        let _ = check_animated_sticker(b);
+        let _ = check_tray_png(b);
+        let _ = check_opus(b, 10_000);
+        let _ = check_opus(b, 0);
+    }
+
+    /// Valid files to mutate: real ffmpeg/libwebp output plus synthetic ones.
+    fn corpus() -> Vec<Vec<u8>> {
+        let full = (0, 0, 512, 512, 100);
+        vec![
+            fixture("real.webp"),
+            fixture("real_anim_15fps.webp"),
+            fixture("real_anim_padded.webp"),
+            fixture("real_tray.png"),
+            fixture("real_10s.opus"),
+            webp_anim(&[full, full, full], 4000),
+            webp_vp8x(512, 512, false, 4000),
+            webp_vp8(512, 512),
+            png(96, 96, 3000),
+            opus(1, 4000, 20_000),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        #[test]
+        fn random_bytes_never_panic(b in proptest::collection::vec(any::<u8>(), 0..2048)) {
+            run_all(&b);
+        }
+
+        /// Random bytes behind a valid magic reach the deeper code paths.
+        #[test]
+        fn random_bytes_after_magic(tail in proptest::collection::vec(any::<u8>(), 0..1024), which in 0usize..3) {
+            let mut b = match which {
+                0 => b"RIFF\x10\x00\x00\x00WEBPVP8X".to_vec(),
+                1 => vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R'],
+                _ => b"OggS\0\0".to_vec(),
+            };
+            b.extend(tail);
+            run_all(&b);
+        }
+
+        #[test]
+        fn truncation_never_panics(idx in 0usize..10, cut in 0.0f64..1.0) {
+            let c = corpus();
+            let f = &c[idx % c.len()];
+            let n = (f.len() as f64 * cut) as usize;
+            run_all(&f[..n]);
+        }
+
+        #[test]
+        fn byte_flips_never_panic(idx in 0usize..10, flips in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..8)) {
+            let c = corpus();
+            let mut f = c[idx % c.len()].clone();
+            for (pos, v) in flips {
+                let n = f.len();
+                f[pos % n] = v;
+            }
+            run_all(&f);
+        }
+
+        /// Overwrite a 4-byte field (chunk size, canvas, granule...) with huge or zero values.
+        #[test]
+        fn field_overwrite_never_panics(idx in 0usize..10, pos in any::<usize>(), v in prop_oneof![Just(0u32), Just(u32::MAX), Just(u32::MAX - 1), Just(0x8000_0000), any::<u32>()]) {
+            let c = corpus();
+            let mut f = c[idx % c.len()].clone();
+            let n = f.len();
+            let p = pos % n.saturating_sub(4).max(1);
+            f[p..p + 4].copy_from_slice(&v.to_le_bytes());
+            run_all(&f);
+        }
+    }
+
+    /// Every chunk-size field in every webp corpus file set to 0, 1, odd, huge.
+    #[test]
+    fn every_chunk_size_mutated() {
+        for f in corpus().iter().filter(|f| f.starts_with(b"RIFF")) {
+            let mut i = 12;
+            while i + 8 <= f.len() {
+                let size = u32le(f, i + 4) as usize;
+                for v in [0u32, 1, 7, 15, 16, 17, 0x7fff_ffff, u32::MAX, u32::MAX - 7, (f.len() as u32) + 1] {
+                    let mut m = f.clone();
+                    m[i + 4..i + 8].copy_from_slice(&v.to_le_bytes());
+                    run_all(&m);
+                }
+                i += 8 + size + (size & 1);
+            }
+        }
+    }
+
+    #[test]
+    fn zero_length_chunks_terminate() {
+        // 100k zero-length chunks: must finish and report no frames.
+        let mut b = b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x12\0\0\0\xff\x01\0\xff\x01\0".to_vec();
+        for _ in 0..100_000 {
+            b.extend_from_slice(b"JUNK\0\0\0\0");
+        }
+        assert!(anim_info(&b).is_err());
+        // Many tiny frames hit the frame cap instead of growing without bound.
+        let mut b = webp_anim(&[], 0);
+        for _ in 0..(ANIMATED_MAX_FRAMES + 10) {
+            b.extend_from_slice(b"ANMF\x10\0\0\0");
+            b.extend_from_slice(&[0u8; 16]);
+        }
+        assert!(anim_info(&b).unwrap_err().contains("too many"));
+    }
+
+    #[test]
+    fn huge_ogg_granule_does_not_overflow() {
+        let mut b = opus(1, 4000, 20_000);
+        let n = b.len();
+        // Last page granule = u64::MAX - 1 (largest value that is not "no packet").
+        b[n - 28 + 6..n - 28 + 14].copy_from_slice(&(u64::MAX - 1).to_le_bytes());
+        assert!(check_opus(&b, 10_000).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn tiny_inputs() {
+        for n in 0..64 {
+            for fill in [0u8, 0xff, b'R'] {
+                run_all(&vec![fill; n]);
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_real_files_are_err() {
+        // Cutting an animated file mid-chunk is an error, not a silent success.
+        let f = fixture("real_anim_15fps.webp");
+        assert!(anim_info(&f[..f.len() / 2]).is_err());
+        assert!(check_animated_sticker(&f[..40]).is_err());
     }
 }
