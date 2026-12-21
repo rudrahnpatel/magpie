@@ -37,8 +37,37 @@ pub struct PhotoPost {
 
 pub fn parse_file(path: &Path) -> Result<PhotoPost, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let v: Value = serde_json::from_str(text.lines().next().unwrap_or("")).map_err(|e| format!("info JSON: {e}"))?;
-    parse(&v)
+    parse_lines(&text)
+}
+
+/// `--print-to-file '%()j'` writes one JSON line per *video*: a single post gives one line, a
+/// carousel gives one line per slide (not the playlist). Several lines are folded back into a
+/// playlist-shaped value, with the post's title/account/song taken from the first slide.
+pub fn parse_lines(text: &str) -> Result<PhotoPost, String> {
+    let mut vals = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if vals.len() >= MAX_SLIDES {
+            return Err(format!("more than {MAX_SLIDES} slides: not an Instagram post"));
+        }
+        vals.push(serde_json::from_str::<Value>(line).map_err(|e| format!("info JSON: {e}"))?);
+    }
+    match vals.len() {
+        0 => Err("info JSON: empty".into()),
+        1 => parse(&vals[0]),
+        _ => {
+            let mut post = serde_json::Map::new();
+            for k in ["title", "playlist_title", "channel", "uploader", "track", "artist", "artists"] {
+                if let Some(x) = vals[0].get(k) {
+                    post.insert(k.to_string(), x.clone());
+                }
+            }
+            if let Some(t) = vals[0].get("playlist_title").filter(|t| t.is_string()) {
+                post.insert("title".into(), t.clone());
+            }
+            post.insert("entries".into(), Value::Array(vals));
+            parse(&Value::Object(post))
+        }
+    }
 }
 
 pub fn parse(v: &Value) -> Result<PhotoPost, String> {
@@ -201,12 +230,24 @@ mod tests {
     }
 
     #[test]
-    fn parse_file_reads_first_line() {
+    fn parse_file_reads_every_slide_line() {
         let dir = std::env::temp_dir().join(format!("s2s_pp_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("p.json");
-        std::fs::write(&f, format!("{}\n{{\"junk\":1}}\n", REAL.replace('\n', ""))).unwrap();
+        let line = REAL.replace('\n', "");
+        // One line: a single post.
+        std::fs::write(&f, format!("{line}\n")).unwrap();
         assert_eq!(parse_file(&f).unwrap().slides.len(), 1);
+        // A carousel: --print-to-file writes one line per slide.
+        std::fs::write(&f, format!("{line}\n{line}\n\n{line}\n")).unwrap();
+        let p = parse_file(&f).unwrap();
+        assert_eq!(p.slides.len(), 3);
+        assert!(p.slides.iter().all(|s| s.image_url.is_some()));
+        // Too many lines and broken lines are errors, not panics.
+        std::fs::write(&f, format!("{line}\n").repeat(MAX_SLIDES + 1)).unwrap();
+        assert!(parse_file(&f).is_err());
+        std::fs::write(&f, format!("{line}\n{{broken\n")).unwrap();
+        assert!(parse_file(&f).is_err());
         assert!(parse_file(&dir.join("missing.json")).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
