@@ -99,16 +99,18 @@ class PureLogicTest {
     @Test
     fun nativeAutoFollowsRealQuality() {
         val a = app.share2stik.media.AnimatedSticker
-        fun r(fps: Int, q: Int, blur: Int = 0) = app.share2stik.media.AnimatedSticker.Result(
-            java.io.File("x"), fps, app.share2stik.media.AnimatedSticker.Rung(q, 512), 1, 2, 5000, native = true, blur = blur,
+        fun r(fps: Int, q: Int, detail: Int = 512) = app.share2stik.media.AnimatedSticker.Result(
+            java.io.File("x"), fps, app.share2stik.media.AnimatedSticker.Rung(q, detail), 1, 2, 5000, native = true,
         )
         // 25 fps (floor 50) misses, 20 fps (floor 50) misses, 15 fps (floor 40) makes it.
         val res = mapOf(0 to r(25, 30), 1 to r(20, 45), 2 to r(15, 41), 3 to r(12, 60))
         assertEquals(2, a.nativeAutoStop(res))
         // A smoother stop not finished yet: undecided.
         assertEquals(null, a.nativeAutoStop(res - 1))
-        // Softened results never count as meeting the floor.
-        assertEquals(3, a.nativeAutoStop(res + (2 to r(15, 41, blur = 1))))
+        // A picture softened below detail 384 doesn't count as meeting the floor.
+        assertEquals(3, a.nativeAutoStop(res + (2 to r(15, 41, detail = 320))))
+        // Stops that couldn't fit at all are skipped, not waited for.
+        assertEquals(2, a.nativeAutoStop(res - 0 - 1, failed = setOf(0, 1)))
         assertEquals(null, a.nativeAutoStop(mapOf(0 to r(25, 10), 1 to r(20, 10), 2 to r(15, 10), 3 to r(12, 10), 4 to r(10, 10))))
     }
 }

@@ -644,7 +644,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 cur.copy(
                                     motionStop = when {
                                         !cur.autoMotion -> cur.motionStop
-                                        res.native -> AnimatedSticker.nativeAutoStop(results) ?: cur.motionStop
+                                        res.native -> AnimatedSticker.nativeAutoStop(results, cur.variants.failed.keys) ?: cur.motionStop
                                         else -> model.autoStop(job.lengthS)
                                     },
                                     variants = cur.variants.copy(results = results, working = null, estimates = cur.variants.estimates + est),
@@ -654,6 +654,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: AnimatedSticker.TooBigException) {
                         log?.add("anim", "$fps fps: ${e.message}")
                         setVariants(key) { it.copy(failed = it.failed + (next to (e.message ?: "too big")), working = null) }
+                        if (AnimatedSticker.useNative(job)) _editor.update { c ->
+                            if (c is Editor.Ready && c.variants.key == key && c.autoMotion) AnimatedSticker.nativeAutoStop(c.variants.results, c.variants.failed.keys)?.let { c.copy(motionStop = it) } ?: c else c
+                        }
                     }
                 }
                 log?.add("anim", "all stops done · ${log.timingSummary()}")

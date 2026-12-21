@@ -105,6 +105,10 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             };
             Ok(json!({"result": out, "check": check}))
         }
+        "cancel_anim_webp" => {
+            anim_webp::cancel(arg(args, "token")?);
+            Ok(Value::Null)
+        }
         "check_tray" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
             to_value(validate::check_tray_png(&b)?)
@@ -223,6 +227,45 @@ mod tests {
         assert_eq!(r["data"], json!({"start": 20.0, "end": 30.0}));
         let r = call("default_clip", json!({"duration": 60.0}));
         assert_eq!(r["data"], json!({"start": 0.0, "end": 5.0}));
+    }
+
+    /// The exact keys AnimatedSticker.makeNative sends, read back the way Kotlin reads them.
+    #[test]
+    fn encode_anim_webp_call() {
+        let dir = std::env::temp_dir().join(format!("s2s_anim_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("frames.rgba");
+        let out = dir.join("out.webp");
+        let mut bytes = Vec::new();
+        for t in 0..10u32 {
+            for y in 0..512u32 {
+                for x in 0..512u32 {
+                    let moving = x / 32 == t;
+                    bytes.extend_from_slice(&[(x / 2) as u8, (y / 2) as u8, if moving { 250 } else { 40 }, 255]);
+                }
+            }
+        }
+        std::fs::write(&raw, &bytes).unwrap();
+        let r = call(
+            "encode_anim_webp",
+            json!({"raw_path": raw, "out_path": out, "w": 512, "h": 512, "frame_count": 10, "frame_ms": 40.0,
+                   "end_ms": 400, "fps": 25, "max_bytes": 512000, "threads": 2, "token": 42, "nice": 10, "mark_alpha": 4}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        let res = &r["data"]["result"];
+        assert!(res["q"].as_f64().unwrap() > 0.0);
+        assert!(res["q_min"].is_number() && res["detail"].is_number() && res["size"].is_number() && res["frame_count"].is_number());
+        assert_eq!(r["data"]["check"]["duration_ms"], 400);
+        assert!(r["data"]["check"]["frame_count"].as_u64().unwrap() >= 2);
+        // Short file / bad geometry come back as errors, not panics.
+        let r = call("encode_anim_webp", json!({"raw_path": raw, "out_path": out, "w": 512, "h": 512, "frame_count": 99, "frame_ms": 40.0}));
+        assert_eq!(r["ok"], false);
+        let r = call("encode_anim_webp", json!({"raw_path": raw, "out_path": out, "w": 0, "h": 512, "frame_count": 1, "frame_ms": 40.0}));
+        assert_eq!(r["ok"], false);
+        let r = call("encode_anim_webp", json!({"raw_path": raw, "out_path": out, "w": 512, "h": 512, "frame_count": 10, "frame_ms": 40.0, "fps": 0}));
+        assert_eq!(r["ok"], false);
+        assert_eq!(call("cancel_anim_webp", json!({"token": 5}))["ok"], true);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

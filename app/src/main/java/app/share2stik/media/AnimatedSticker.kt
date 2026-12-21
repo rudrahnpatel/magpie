@@ -8,7 +8,11 @@ import app.share2stik.core.CoreException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -97,17 +101,15 @@ object AnimatedSticker {
         val file: File, val fps: Int, val rung: Rung, val bytes: Long, val frames: Int, val durationMs: Long, val cpuMs: Long = 0,
         /** Made with a [PictureEncoder] (background cut out). */
         val cutout: Boolean = false,
-        /** Made by the Rust encoder ([makeNative]); [blur] is its softening radius (0 = none). */
+        /** Made by the Rust encoder ([makeNative]); [rung] holds its fitted q and detail. */
         val native: Boolean = false,
-        val blur: Int = 0,
     ) {
-        fun label() = if (native) String.format(Locale.ROOT, "%d fps · q%d%s · %d KB", fps, rung.q, if (blur > 0) " · soft $blur" else "", bytes / 1024)
-        else String.format(Locale.ROOT, "%d fps · detail %d · q%d · %d KB", fps, rung.detail, rung.q, bytes / 1024)
+        fun label() = String.format(Locale.ROOT, "%d fps · detail %d · q%d · %d KB", fps, rung.detail, rung.q, bytes / 1024)
         fun encodeJson(): JSONObject = JSONObject()
             .put("kind", "animated").put("fps", fps).put("detail", rung.detail).put("q", rung.q)
             .put("bytes", bytes).put("frames", frames).put("duration_ms", durationMs)
             .apply { if (cutout) put("cutout", true) }
-            .apply { if (native) put("encoder", "native").put("blur", blur) }
+            .apply { if (native) put("encoder", "native") }
     }
 
     /** Only when even the softest picture is over 500 KB (practically never for ≤10 s). */
@@ -381,18 +383,23 @@ object AnimatedSticker {
 
     /**
      * Auto for native results: the smoothest stop whose real quality meets its fps's floor
-     * ([qFloor]) without softening; null while a smoother stop is still unknown or none does.
+     * ([qFloor]) at detail ≥ 384; stops in [failed] are skipped; null while a smoother stop is
+     * still being encoded, or when none qualifies (the size model's pick stays).
      */
-    fun nativeAutoStop(results: Map<Int, Result>): Int? {
+    fun nativeAutoStop(results: Map<Int, Result>, failed: Set<Int> = emptySet()): Int? {
         for (i in FPS_STOPS.indices) {
+            if (i in failed) continue
             val r = results[i] ?: return null
-            if (r.blur == 0 && r.rung.q >= qFloor(FPS_STOPS[i])) return i
+            if (r.rung.detail >= 384 && r.rung.q >= qFloor(FPS_STOPS[i])) return i
         }
         return null
     }
 
     private const val RAW_FPS = 25
     private val rawLock = Mutex()
+    /** One native encode at a time (it uses several cores); a cancelled one stops at its next group. */
+    private val nativeLock = Mutex()
+    private val nativeTokens = java.util.concurrent.atomic.AtomicLong(1)
 
     /**
      * The job's frames as raw 512×512 RGBA at 25 fps, cropped, at full detail, with the rounded
@@ -434,36 +441,52 @@ object AnimatedSticker {
 
     /**
      * Encodes the clip at [fps] with the Rust encoder: it fits the quality to 500 KB itself and
-     * softens the picture as a last resort, so it never needs the [Model]'s ladder. [variant]
-     * 1..3 (Quick-add fillers) changes one transparent corner pixel of the first frame.
+     * lowers the detail as a last resort, so it never needs the [Model]'s ladder. [variant]
+     * 1..3 (Quick-add fillers) changes one transparent corner pixel of the first frame. The JNI
+     * call blocks, so cancelling the coroutine asks the core to stop (`cancel_anim_webp`).
      */
     suspend fun makeNative(ctx: Context, job: Job, fps: Int, out: File, work: File, log: JobLog?, variant: Int = 0): Result {
         val (raw, n) = rawFrames(ctx, job, work, log)
+        val token = nativeTokens.getAndIncrement()
         val args = JSONObject()
             .put("raw_path", raw.absolutePath).put("out_path", out.absolutePath)
             .put("w", StickerImage.SIDE).put("h", StickerImage.SIDE)
             .put("frame_count", n).put("frame_ms", 1000.0 / RAW_FPS)
             .put("end_ms", min(10_000L, (job.lengthS * 1000).roundToLong()))
             .put("fps", fps).put("max_bytes", MAX_BYTES)
-            // Leave a core for the UI and the proxy runner.
+            // Leave a core for the UI and the proxy runner; background priority like ffmpeg's `nice -n 10`.
             .put("threads", (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 6))
+            .put("token", token).put("nice", 10)
         if (variant > 0) args.put("mark_alpha", 6 - variant) // the overlay's corner dot has alpha 6
         val t0 = System.nanoTime()
         val r = try {
-            withContext(Dispatchers.Default) { Core.encodeAnimWebp(args) }
+            nativeLock.withLock {
+                coroutineScope {
+                    var done = false
+                    val watcher = launch {
+                        try { awaitCancellation() } finally { if (!done) Core.cancelAnimWebp(token) }
+                    }
+                    try {
+                        withContext(Dispatchers.Default) { Core.encodeAnimWebp(args) }
+                    } finally {
+                        done = true
+                        watcher.cancel()
+                    }
+                }
+            }
         } catch (e: CoreException) {
+            currentCoroutineContext().ensureActive()
             if (e.message?.contains("does not fit") == true) throw TooBigException(fps)
             throw e
         }
         val res = r.getJSONObject("result")
         val check = r.getJSONObject("check")
         val q = res.getDouble("q").roundToInt()
-        val blur = res.optInt("blur")
-        log?.add("anim", String.format(Locale.ROOT, "native %d fps: q%d (min %d)%s, %d KB, %d frames in %.1f s, timings %s",
-            fps, q, res.getDouble("q_min").roundToInt(), if (blur > 0) ", soft $blur" else "", res.getLong("size") / 1024,
+        val detail = res.optInt("detail", StickerImage.SIDE)
+        log?.add("anim", String.format(Locale.ROOT, "native %d fps: detail %d q%d (min %d), %d KB, %d frames in %.1f s, timings %s",
+            fps, detail, q, res.getDouble("q_min").roundToInt(), res.getLong("size") / 1024,
             res.getInt("frame_count"), (System.nanoTime() - t0) / 1e9, res.optJSONObject("timings")))
         checkFills(out, job.content)
-        return Result(out, fps, Rung(q, StickerImage.SIDE), out.length(), check.optInt("frame_count"), check.optLong("duration_ms"),
-            native = true, blur = blur)
+        return Result(out, fps, Rung(q, detail), out.length(), check.optInt("frame_count"), check.optLong("duration_ms"), native = true)
     }
 }

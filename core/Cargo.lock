@@ -713,6 +713,7 @@ version = "0.1.0"
 dependencies = [
  "image-webp",
  "jni",
+ "libc",
  "libwebp-sys",
  "memmap2",
  "proptest",

@@ -16,6 +16,7 @@ url = "2"
 libwebp-sys = "0.14"
 rayon = "1"
 memmap2 = "0.9"
+libc = "0.2"
 
 [profile.release]
 opt-level = "s"

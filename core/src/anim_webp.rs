@@ -18,7 +18,8 @@
 //! and re-aims q at the remaining budget after each group; if the file is still over, the
 //! largest quarter of the frames drop 8 q until it fits. Auto mode walks the fps options from
 //! smooth to sharp and takes the first whose q meets a floor; a fixed fps never refuses and, as a
-//! last resort, softens the picture (blur) before encoding.
+//! last resort, lowers the picture's detail (scale down and back up, like the ffmpeg path) before
+//! encoding.
 //!
 //! The design follows the ideas described for lolocomotive/stickers' sticker_encoder (GPL-3.0);
 //! no code of it was read or copied, this is an independent implementation (MIT, libwebp BSD).
@@ -34,13 +35,17 @@ pub const MAX_FRAMES: usize = 300;
 pub const MAX_MS: u32 = 10_000;
 /// Highest quality the fit aims for: above this files grow fast for no visible gain.
 pub const Q_MAX: f32 = 90.0;
-/// Below this a fixed-fps encode softens the picture instead of going blockier.
+/// Default soft threshold: below this q a fixed-fps encode lowers the detail instead of going
+/// blockier (see [`Options::soft_q`]).
 pub const Q_SOFT: f32 = 10.0;
 const PRIOR_SLOPE: f32 = 0.025;
 const PROBES: usize = 8;
 const ANMF_HEADER: usize = 24;
 const FILE_OVERHEAD: usize = 12 + 18 + 14; // RIFF + VP8X + ANIM
-const BLUR_RADII: [u32; 4] = [1, 2, 3, 5];
+/// Detail levels (long side of the softened picture, per 512) tried when q would drop under the
+/// soft threshold: the ffmpeg path's ladder showed that a lower-detail picture at a higher q
+/// beats a sharp one at a very low q.
+const DETAILS: [u32; 6] = [512, 448, 384, 320, 256, 192];
 /// Frame-step options over the source fps (auto mode without an explicit list).
 pub const FRAME_STEPS: [f32; 9] = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0];
 pub const MIN_FPS: f32 = 10.0;
@@ -75,11 +80,19 @@ pub struct Options {
     /// Alpha of pixel (0,0) in the first frame: makes otherwise identical files distinct
     /// (Quick-add fillers). `None` leaves the picture alone.
     pub mark_alpha: Option<u8>,
+    /// Lower the detail when the predicted q at full detail is under this.
+    pub soft_q: f32,
+    /// [`cancel`] with this token stops the encode.
+    pub token: Option<u64>,
+    /// Nice value for the encoder threads (Linux/Android), e.g. 10 for background work.
+    pub nice: Option<i32>,
+    /// Multiplies [`tol`] (1 = the formula as described).
+    pub tol_scale: f32,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { max_bytes: 500 * 1024, mode: Mode::Auto, auto_fps: vec![], threads: 0, method: 4, mark_alpha: None }
+        Options { max_bytes: 500 * 1024, mode: Mode::Auto, auto_fps: vec![], threads: 0, method: 4, mark_alpha: None, soft_q: Q_SOFT, token: None, nice: None, tol_scale: 1.0 }
     }
 }
 
@@ -88,7 +101,7 @@ pub struct Timings {
     pub probe_ms: u64,
     pub encode_ms: u64,
     pub total_ms: u64,
-    /// Full encodes started (one per fps / blur tried).
+    /// Full encodes started (one per fps tried, plus refinements).
     pub fits: u32,
     /// Frame encodes, probes included.
     pub frame_encodes: u32,
@@ -103,8 +116,8 @@ pub struct Output {
     /// Duration-weighted mean quality of the frames.
     pub q: f32,
     pub q_min: f32,
-    /// Blur radius used (0 = none).
-    pub blur: u32,
+    /// Detail of the picture (long side per 512; 512 = full, lower = softened).
+    pub detail: u32,
     pub frame_count: usize,
     pub duration_ms: u32,
     pub timings: Timings,
@@ -316,16 +329,39 @@ pub fn adjust_q(q: f32, slope: f32, budget_left: f64, predicted_left: f64) -> f3
     (q + dq).clamp(0.0, Q_MAX)
 }
 
-/// A second, uniform-q pass: when the first left over 8 % of the budget unused or spread q by
-/// more than 15, the q that the real size and the slope say would fill 97 %. `None`: keep it.
-pub fn refine_q(mean_q: f32, min_q: f32, size: f64, max: f64, slope: f32) -> Option<f32> {
-    if size < 0.92 * max || mean_q - min_q > 15.0 {
+/// A second, uniform-q pass when the first left over 8 % of the budget unused: the q that the
+/// real size and the slope say would fill 97 %. `None`: keep it. (A trigger on an uneven q
+/// spread was tried too; it doubled the time for the same SSIM on the benchmark, so it's gone.)
+pub fn refine_q(mean_q: f32, size: f64, max: f64, slope: f32) -> Option<f32> {
+    if size < 0.92 * max {
         let q2 = (mean_q + ((0.97 * max / size).ln() as f32) / slope).clamp(0.0, Q_MAX);
-        if q2 > mean_q + 1.0 || (mean_q - min_q > 15.0 && q2 > min_q + 5.0) {
+        if q2 > mean_q + 1.0 {
             return Some(q2);
         }
     }
     None
+}
+
+/// Tokens of encodes asked to stop ([`cancel`]); checked between groups and probe rounds.
+static CANCELLED: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// Asks the encode started with `token` to stop at its next check (it returns "cancelled").
+pub fn cancel(token: u64) {
+    if let Ok(mut v) = CANCELLED.lock() {
+        if !v.contains(&token) {
+            v.push(token);
+        }
+    }
+}
+
+fn is_cancelled(token: Option<u64>) -> bool {
+    token.is_some_and(|t| CANCELLED.lock().map(|v| v.contains(&t)).unwrap_or(false))
+}
+
+fn forget_token(token: Option<u64>) {
+    if let (Some(t), Ok(mut v)) = (token, CANCELLED.lock()) {
+        v.retain(|x| *x != t);
+    }
 }
 
 /// Bytes a single-image WebP adds inside an animation: its VP8/ALPH chunks plus the ANMF header.
@@ -334,63 +370,64 @@ fn mux_cost(webp: &[u8]) -> usize {
     webp.len().saturating_sub(12 + vp8x) + ANMF_HEADER
 }
 
-/// Alpha-weighted box blur (two passes ≈ Gaussian) of the colour; alpha is kept as it is, so
+/// Lowers the detail: area-average down to `detail/512` of the size, bilinear back up (like the
+/// ffmpeg path's lanczos/bicubic pair). Colour is alpha-weighted and alpha is kept as it is, so
 /// the transparent letterbox doesn't bleed into the picture.
-pub fn soften(px: &[u8], w: usize, h: usize, r: u32) -> Vec<u8> {
-    if r == 0 {
+pub fn soften(px: &[u8], w: usize, h: usize, detail: u32) -> Vec<u8> {
+    if detail >= 512 {
         return px.to_vec();
     }
-    let r = r as usize;
-    // premultiplied planes: r*a, g*a, b*a, a
-    let mut planes: Vec<Vec<u32>> = (0..4).map(|_| vec![0u32; w * h]).collect();
-    for i in 0..w * h {
-        let a = px[i * 4 + 3] as u32;
-        for c in 0..3 {
-            planes[c][i] = px[i * 4 + c] as u32 * a;
+    let f = detail as f64 / 512.0;
+    let (dw, dh) = (((w as f64 * f).round() as usize).max(1), ((h as f64 * f).round() as usize).max(1));
+    // Down: premultiplied area average.
+    let mut small = vec![0f32; dw * dh * 4];
+    for sy in 0..dh {
+        let (y0, y1) = (sy * h / dh, ((sy + 1) * h / dh).max(sy * h / dh + 1));
+        for sx in 0..dw {
+            let (x0, x1) = (sx * w / dw, ((sx + 1) * w / dw).max(sx * w / dw + 1));
+            let mut acc = [0f32; 4];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = &px[(y * w + x) * 4..(y * w + x) * 4 + 4];
+                    let a = p[3] as f32;
+                    acc[0] += p[0] as f32 * a;
+                    acc[1] += p[1] as f32 * a;
+                    acc[2] += p[2] as f32 * a;
+                    acc[3] += a;
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as f32;
+            small[(sy * dw + sx) * 4..(sy * dw + sx) * 4 + 4].copy_from_slice(&[acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n]);
         }
-        planes[3][i] = a;
     }
-    let mut tmp = vec![0u32; w * h];
-    for _pass in 0..2 {
-        for p in planes.iter_mut() {
-            box_1d(p, &mut tmp, w, h, r, true);
-            box_1d(&tmp, p, w, h, r, false);
-        }
-    }
+    // Up: bilinear on the premultiplied values, un-premultiply, keep the original alpha.
     let mut out = px.to_vec();
-    for i in 0..w * h {
-        let a = planes[3][i];
-        if a > 0 && px[i * 4 + 3] > 0 {
-            for c in 0..3 {
-                out[i * 4 + c] = ((planes[c][i] + a / 2) / a).min(255) as u8;
+    let at = |x: usize, y: usize, c: usize| small[(y * dw + x) * 4 + c];
+    for y in 0..h {
+        let fy = ((y as f32 + 0.5) * dh as f32 / h as f32 - 0.5).clamp(0.0, (dh - 1) as f32);
+        let (y0, ty) = (fy.floor() as usize, fy - fy.floor());
+        let y1 = (y0 + 1).min(dh - 1);
+        for x in 0..w {
+            if px[(y * w + x) * 4 + 3] == 0 {
+                continue;
+            }
+            let fx = ((x as f32 + 0.5) * dw as f32 / w as f32 - 0.5).clamp(0.0, (dw - 1) as f32);
+            let (x0, tx) = (fx.floor() as usize, fx - fx.floor());
+            let x1 = (x0 + 1).min(dw - 1);
+            let v = |c: usize| {
+                let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
+                let bot = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
+                top * (1.0 - ty) + bot * ty
+            };
+            let a = v(3);
+            if a > 0.0 {
+                for c in 0..3 {
+                    out[(y * w + x) * 4 + c] = (v(c) / a).round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
     }
     out
-}
-
-fn box_1d(src: &[u32], dst: &mut [u32], w: usize, h: usize, r: usize, horizontal: bool) {
-    let (len, lines) = if horizontal { (w, h) } else { (h, w) };
-    let at = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
-    for line in 0..lines {
-        let mut sum: u64 = 0;
-        let mut cnt: u64 = 0;
-        for i in 0..=r.min(len - 1) {
-            sum += src[at(line, i)] as u64;
-            cnt += 1;
-        }
-        for i in 0..len {
-            dst[at(line, i)] = (sum / cnt) as u32;
-            if i + r + 1 < len {
-                sum += src[at(line, i + r + 1)] as u64;
-                cnt += 1;
-            }
-            if i >= r {
-                sum -= src[at(line, i - r)] as u64;
-                cnt -= 1;
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- libwebp
@@ -526,7 +563,7 @@ pub fn decode_anim(b: &[u8]) -> Result<(usize, usize, Vec<(Vec<u8>, u32)>), Stri
 
 struct Source<'a> {
     clip: &'a Clip<'a>,
-    blur: u32,
+    detail: u32,
     mark: Option<u8>,
 }
 
@@ -534,7 +571,7 @@ impl Source<'_> {
     /// Pixels of output frame `k` (source frame `src`): softened, and the first frame marked.
     fn pixels(&self, src: usize, k: usize) -> Cow<'_, [u8]> {
         let f = self.clip.frames[src];
-        let mut px: Cow<[u8]> = if self.blur > 0 { Cow::Owned(soften(f, self.clip.w, self.clip.h, self.blur)) } else { Cow::Borrowed(f) };
+        let mut px: Cow<[u8]> = if self.detail < 512 { Cow::Owned(soften(f, self.clip.w, self.clip.h, self.detail)) } else { Cow::Borrowed(f) };
         if k == 0 {
             if let Some(a) = self.mark {
                 px.to_mut()[3] = a;
@@ -580,6 +617,9 @@ impl Ctx<'_> {
     /// Predicted file size at `q`: the first frame plus the mean of a spread of delta frames
     /// (each planned against the frame before it) times the frame count.
     fn predict(&mut self, src: &Source, slots: &[Slot], q: f32) -> Result<f64, String> {
+        if is_cancelled(self.opts.token) {
+            return Err("cancelled".into());
+        }
         let t0 = Instant::now();
         let (w, h) = (src.clip.w, src.clip.h);
         let n = slots.len();
@@ -591,7 +631,7 @@ impl Ctx<'_> {
             }
             ks.dedup();
         }
-        let tl = tol(q);
+        let tl = tol(q) * self.opts.tol_scale;
         let method = self.opts.method;
         let costs: Vec<Result<usize, String>> = ks
             .par_iter()
@@ -643,9 +683,12 @@ impl Ctx<'_> {
         let mut q = q0;
         let mut i = 0;
         while i < n {
+            if is_cancelled(self.opts.token) {
+                return Err(FitErr::Other("cancelled".into()));
+            }
             let end = (i + self.group).min(n);
             let pix: Vec<Cow<[u8]>> = (i..end).into_par_iter().map(|k| src.pixels(slots[k].src, k)).collect();
-            let tl = tol(q);
+            let tl = tol(q) * self.opts.tol_scale;
             let mut todo: Vec<(usize, Plan, Vec<u8>)> = Vec::new();
             for k in i..end {
                 let cur = &pix[k - i];
@@ -732,16 +775,15 @@ impl Ctx<'_> {
         }
     }
 
-    /// Fit at one fps. `soften`: allowed to blur when the picture would drop under [`Q_SOFT`].
     /// The first encode can miss: groups that overspend push later ones (and the shrink loop)
-    /// far down, leaving budget unused and an uneven picture. One more pass at a single q
-    /// aimed from the real result fixes both; kept only when its quality is higher.
+    /// far down, leaving budget unused. One more pass at a single q aimed from the real result;
+    /// kept only when its quality is higher.
     fn encode_refined(&mut self, src: &Source, slots: &[Slot], q: f32, slope: f32) -> Result<Fit, FitErr> {
         let fit = self.encode(src, slots, q, slope)?;
-        let (mq, qmin) = q_stats(&fit.frames);
+        let (mq, _) = q_stats(&fit.frames);
         let max = self.opts.max_bytes as f64;
         let size = fit.bytes.len() as f64;
-        if let Some(q2) = refine_q(mq, qmin, size, max, slope) {
+        if let Some(q2) = refine_q(mq, size, max, slope) {
             if let Ok(g) = self.encode(src, slots, q2, slope) {
                 if q_stats(&g.frames).0 > mq {
                     return Ok(g);
@@ -751,25 +793,26 @@ impl Ctx<'_> {
         Ok(fit)
     }
 
-    fn at_fps(&mut self, clip: &Clip, fps: f32, soften: bool) -> Result<(Fit, f32, u32), FitErr> {
+    /// Fit at one fps: the first detail level whose predicted q reaches the soft threshold (the
+    /// last level whatever its q), then one encode.
+    fn at_fps(&mut self, clip: &Clip, fps: f32) -> Result<(Fit, f32, u32), FitErr> {
         let slots = schedule(&clip.ts_ms, clip.end_ms, fps);
-        let blurs: Vec<u32> = if soften { std::iter::once(0).chain(BLUR_RADII).collect() } else { vec![0] };
         let mut last_err = FitErr::TooBig;
-        for (bi, &blur) in blurs.iter().enumerate() {
-            let last = bi + 1 == blurs.len();
-            let src = Source { clip, blur, mark: self.opts.mark_alpha };
+        for (bi, &detail) in DETAILS.iter().enumerate() {
+            let last = bi + 1 == DETAILS.len();
+            let src = Source { clip, detail, mark: self.opts.mark_alpha };
             let (q, slope) = self.fit_q(&src, &slots)?;
-            if q < Q_SOFT && !last {
+            if q < self.opts.soft_q && !last {
                 continue;
             }
             // Hopeless even at q 0: don't spend a full encode finding out.
             if q < 0.5 && self.predict(&src, &slots, 0.0)? > 1.1 * self.opts.max_bytes as f64 {
                 continue;
             }
-            // The probes chose this blur; one encode (plus at most one refinement), no cascade
-            // of full encodes per blur level (that took 7-9 s for a 10 s clip on the host).
+            // The probes chose this level; one encode (plus at most one refinement), no cascade
+            // of full encodes per level (that took 7-9 s for a 10 s clip on the host).
             match self.encode_refined(&src, &slots, q, slope) {
-                Ok(f) => return Ok((f, fps, blur)),
+                Ok(f) => return Ok((f, fps, detail)),
                 Err(FitErr::TooBig) => last_err = FitErr::TooBig,
                 Err(e) => return Err(e),
             }
@@ -818,12 +861,23 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
         return Err("frame buffers don't match the size".into());
     }
     let threads = if opts.threads == 0 { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) } else { opts.threads };
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().map_err(|e| e.to_string())?;
+    let nice = opts.nice;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .start_handler(move |_| {
+            // who = 0: the calling thread (Linux threads carry their own nice value).
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            if let Some(n) = nice {
+                unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, n.clamp(0, 19)) };
+            }
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
     let t0 = Instant::now();
     let mut cx = Ctx { opts, t: Timings::default(), group: (2 * threads).max(12) };
     let res = pool.install(|| -> Result<(Fit, f32, u32), FitErr> {
         match opts.mode {
-            Mode::Fps(f) => cx.at_fps(clip, f, true),
+            Mode::Fps(f) => cx.at_fps(clip, f),
             Mode::Auto => {
                 let sfps = source_fps(clip);
                 let mut cands: Vec<f32> = if opts.auto_fps.is_empty() {
@@ -841,7 +895,7 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
                         break;
                     }
                     let slots = schedule(&clip.ts_ms, clip.end_ms, f);
-                    let src = Source { clip, blur: 0, mark: opts.mark_alpha };
+                    let src = Source { clip, detail: 512, mark: opts.mark_alpha };
                     let (q, slope) = cx.fit_q(&src, &slots)?;
                     if q < q_floor(f) {
                         continue;
@@ -852,11 +906,12 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
                         Err(e) => return Err(e),
                     }
                 }
-                cx.at_fps(clip, lowest, true)
+                cx.at_fps(clip, lowest)
             }
         }
     });
-    let (fit, fps, blur) = match res {
+    forget_token(opts.token);
+    let (fit, fps, detail) = match res {
         Ok(r) => r,
         Err(FitErr::TooBig) => return Err(format!("does not fit {} KB even with the softest picture", opts.max_bytes / 1024)),
         Err(FitErr::Other(e)) => return Err(e),
@@ -871,7 +926,7 @@ pub fn encode(clip: &Clip, opts: &Options) -> Result<Output, String> {
         fps,
         q,
         q_min,
-        blur,
+        detail,
         timings: cx.t,
     })
 }
@@ -896,6 +951,11 @@ pub struct Args {
     pub threads: usize,
     pub method: Option<i32>,
     pub mark_alpha: Option<u8>,
+    pub soft_q: Option<f32>,
+    /// See [`Options::token`] / [`Options::nice`].
+    pub token: Option<u64>,
+    pub nice: Option<i32>,
+    pub tol_scale: Option<f32>,
 }
 
 /// Reads a raw RGBA file (mmapped, never copied whole), encodes and writes `out_path`.
@@ -924,6 +984,10 @@ pub fn encode_file(a: &Args) -> Result<Output, String> {
         threads: a.threads,
         method: a.method.unwrap_or(4),
         mark_alpha: a.mark_alpha,
+        soft_q: a.soft_q.unwrap_or(Q_SOFT).clamp(0.0, Q_MAX),
+        token: a.token,
+        nice: a.nice,
+        tol_scale: a.tol_scale.unwrap_or(1.0).clamp(0.0, 4.0),
     };
     let out = encode(&clip, &opts)?;
     std::fs::write(&a.out_path, &out.bytes).map_err(|e| format!("cannot write sticker: {e}"))?;
@@ -1099,15 +1163,24 @@ mod tests {
     #[test]
     fn refine_only_when_it_helps() {
         // Used 80 % of the budget: aim higher.
-        let q = refine_q(15.0, 1.0, 400_000.0, 512_000.0, 0.03).unwrap();
+        let q = refine_q(15.0, 400_000.0, 512_000.0, 0.03).unwrap();
         assert!(q > 20.0 && q <= Q_MAX, "{q}");
-        // Full and even: keep.
-        assert_eq!(refine_q(40.0, 35.0, 500_000.0, 512_000.0, 0.03), None);
+        // Full: keep, even if uneven.
+        assert_eq!(refine_q(40.0, 500_000.0, 512_000.0, 0.03), None);
         // Already at the top.
-        assert_eq!(refine_q(Q_MAX, Q_MAX, 100_000.0, 512_000.0, 0.03), None);
-        // Full but uneven (groups overspent early): one uniform pass near the mean.
-        let q = refine_q(30.0, 5.0, 505_000.0, 512_000.0, 0.03).unwrap();
-        assert!((q - 30.0).abs() < 2.0, "{q}");
+        assert_eq!(refine_q(Q_MAX, 100_000.0, 512_000.0, 0.03), None);
+    }
+
+    #[test]
+    fn cancel_stops_an_encode() {
+        let (w, h) = (64, 64);
+        let frames: Vec<Vec<u8>> = (0..10).map(|t| scene(w, h, t, 0)).collect();
+        let clip = Clip { w, h, frames: frames.iter().map(|v| v.as_slice()).collect(), ts_ms: (0..10).map(|i| i * 40).collect(), end_ms: 400 };
+        cancel(777);
+        let e = encode(&clip, &Options { mode: Mode::Fps(25.0), token: Some(777), ..Default::default() }).unwrap_err();
+        assert_eq!(e, "cancelled");
+        // The token is forgotten afterwards: the same token encodes again.
+        assert!(encode(&clip, &Options { mode: Mode::Fps(25.0), token: Some(777), nice: Some(5), ..Default::default() }).is_ok());
     }
 
     #[test]
@@ -1172,7 +1245,7 @@ mod tests {
     fn soften_keeps_alpha_and_flat_areas() {
         let (w, h) = (32, 32);
         let f = frame(w, h, |x, _| if x < 8 { [0, 0, 0, 0] } else { [200, 100, 50, 255] });
-        let s = soften(&f, w, h, 2);
+        let s = soften(&f, w, h, 256);
         for i in 0..w * h {
             assert_eq!(s[i * 4 + 3], f[i * 4 + 3]);
         }

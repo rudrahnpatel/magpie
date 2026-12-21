@@ -25,6 +25,10 @@ fn main() {
                 end_ms: None,
                 method: None,
                 mark_alpha: None,
+                soft_q: std::env::var("SOFT_Q").ok().map(|v| v.parse().unwrap()),
+                token: None,
+                nice: None,
+                tol_scale: std::env::var("TOL_SCALE").ok().map(|v| v.parse().unwrap()),
             };
             match anim_webp::encode_file(&args) {
                 Ok(o) => {

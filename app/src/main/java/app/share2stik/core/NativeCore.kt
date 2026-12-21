@@ -166,6 +166,9 @@ object Core {
     /** Native animated WebP from a raw RGBA frames file (see core/src/anim_webp.rs); `{result, check}`. Slow: call off the main thread. */
     fun encodeAnimWebp(args: JSONObject): JSONObject = obj("encode_anim_webp", args)
 
+    /** Stops the native encode started with [token] at its next group (it then fails with "cancelled"). */
+    fun cancelAnimWebp(token: Long) { invoke("cancel_anim_webp", JSONObject().put("token", token)) }
+
     fun checkSticker(path: String, animated: Boolean): JSONObject =
         obj("check_sticker", JSONObject().put("path", path).put("animated", animated))
 
