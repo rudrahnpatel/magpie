@@ -1021,11 +1021,11 @@ pub struct CommitResult {
 ///
 /// New files get new names, also inside the folder of a pack being replaced, and the single
 /// `packs.json` rename switches over to them. Before it, the store doesn't know the new files
-/// (they are removed on failure); after it, the replaced files are unused (and removed).
+/// (they go back to staging on failure, so Import can be tried again); after it, the replaced files are unused (and removed).
 pub fn commit(st: &Store, staging: &Path, select: &[usize], replace: bool) -> Result<CommitResult, String> {
     let gone = |_| "The unpacked files are gone (was the cache cleared?). Open the file again.".to_string();
     let s: Staged = serde_json::from_slice(&fs::read(staging.join(STAGED_JSON)).map_err(gone)?).map_err(|e| e.to_string())?;
-    let mut placed: Vec<PathBuf> = vec![];
+    let mut placed: Vec<(PathBuf, PathBuf)> = vec![]; // staged file, its place in the store
     let mut dirs: Vec<PathBuf> = vec![];
     let mut old: Vec<PathBuf> = vec![];
     let r = st.edit(|d| {
@@ -1070,8 +1070,9 @@ pub fn commit(st: &Store, staging: &Path, select: &[usize], replace: bool) -> Re
             }
             let mut place = |from: &str, to: String| -> Result<String, String> {
                 let target = dir.join(&to);
-                placed.push(target.clone());
-                store::move_file(&staging.join(from), &target).map_err(|e| format!("Couldn't store the pack: {e}"))?;
+                let from = staging.join(from);
+                placed.push((from.clone(), target.clone()));
+                store::move_file(&from, &target).map_err(|e| format!("Couldn't store the pack: {e}"))?;
                 Ok(to)
             };
             let tray = match &p.tray {
@@ -1131,11 +1132,18 @@ pub fn commit(st: &Store, staging: &Path, select: &[usize], replace: bool) -> Re
         d.next_pack_number = d.next_pack_number.max(s.next_pack_number);
         Ok(res)
     });
-    let leftovers = if r.is_ok() { &old } else { &placed };
-    for f in leftovers {
-        fs::remove_file(f).ok();
-    }
-    if r.is_err() {
+    if r.is_ok() {
+        for f in &old {
+            fs::remove_file(f).ok();
+        }
+    } else {
+        for (from, to) in &placed {
+            // `from` still exists when that very move failed: then `to` is at most a partial copy.
+            if !from.exists() {
+                store::move_file(to, from).ok();
+            }
+            fs::remove_file(to).ok();
+        }
         for d in &dirs {
             fs::remove_dir(d).ok(); // only when empty
         }

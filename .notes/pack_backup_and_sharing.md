@@ -31,7 +31,7 @@ flowchart LR
     S --> P[preview screen]
     P -->|Cancel| D[folder deleted]
     P -->|Import| M[Rust commit under the store lock:<br/>move files in, write packs.json once]
-    M -->|any error| R[new files removed,<br/>store as before]
+    M -->|any error| R[new files moved back,<br/>store as before]
 ```
 
 ### Format, version 1
@@ -101,8 +101,9 @@ date and place), so `strip_opus_tags` rewrites that Ogg page. The manifest has i
 ### Commit
 
 New files get new names, also inside the folder of a pack being replaced. The one `packs.json` rename
-switches to them. Before it the store doesn't know them (removed on failure), after it the old files are
-unused (removed). There is no moment with a half-replaced pack.
+switches to them. Before it the store doesn't know them (moved back to staging on failure, so Import can be tried again), after it the old files are
+unused (removed). There is no moment with a half-replaced pack. If Android kills the app in the middle,
+`packs.json` is still whole, but unused files can stay in the pack folder; nothing sweeps those.
 
 - Shared pack: new identifier, and the friend's publisher name is kept as the pack's own.
 - Restore: original identifier. `image_data_version` jumps past both copies and the clock, because

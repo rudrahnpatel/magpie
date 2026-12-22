@@ -335,6 +335,10 @@ fn failed_commit_leaves_the_store_as_it_was() {
     assert!(commit(&a.st, &a.staging(), &[0, 1], true).is_err());
     fs::remove_dir(a.at.join("store/packs.json.tmp")).unwrap();
     assert_eq!(a.snapshot(), before);
+    // The same opened file can be imported once the obstacle is gone.
+    let c = commit(&a.st, &a.staging(), &[0, 1], true).unwrap();
+    assert_eq!((c.added, c.replaced), (1, 1));
+    assert!(a.st.read().unwrap().packs.iter().all(|p| a.st.status(&p.identifier).unwrap().ready));
     assert!(a.st.status(&id).unwrap().ready);
 
     // The staging folder is gone.
