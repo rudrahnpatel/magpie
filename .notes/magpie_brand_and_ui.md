@@ -53,7 +53,7 @@ No border is drawn on people's stickers; only the tile that is playing gets a te
 - **"Copy" instead of "filler":** the word says what it is; the sheet and the switch explain why WhatsApp needs it.
 - **Picture never scrolls away:** crop, clip and quality are judged by looking at it.
 - **The default Slider stays:** the replay graph is lined up with its 4 dp thumb (`TRACK_INSET` in `SectionPicker.kt`).
-- **Animation only while playing**, one decoder at a time, API 28+; older phones keep the still picture. First frames are cached (24 MB).
+- **Animation only while playing**, one decoder at a time, API 28+; older phones, and phones with animations turned off, keep the still picture. First frames are cached (24 MB).
 - **Always dark:** cut-outs with white outlines and the mark itself need a dark ground; so the system bars are set dark too.
 
 Not done on purpose: a light theme, dynamic colour, gradients or glow, decorative birds, an animated launch screen, the icon's black

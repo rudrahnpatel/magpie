@@ -38,7 +38,7 @@ fun PackFileScreen(vm: PackFileViewModel, s: PackFileViewModel.State.Preview) {
     BackHandler { vm.close() }
     val o = s.opened
     Scaffold(
-        topBar = { ScreenBar(if (o.isBackup) "Restore a backup" else "Import a pack", onLeave = vm::close, close = true, enabled = !s.importing) },
+        topBar = { ScreenBar(if (o.isBackup) "Restore a backup" else "Import pack", onLeave = vm::close, close = true, enabled = !s.importing) },
         bottomBar = { ImportBar(vm, s) },
     ) { pad ->
         if (o.isBackup) BackupContent(vm, s, Modifier.padding(pad)) else PackContent(o.packs.first(), Modifier.padding(pad))

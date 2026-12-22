@@ -1,5 +1,6 @@
 package app.share2stik.ui
 
+import android.animation.ValueAnimator
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
@@ -135,8 +136,9 @@ fun StickerPicture(file: File, version: Long, moving: Boolean, modifier: Modifie
     var running by remember(id, moving) { mutableStateOf(false) }
     Box(modifier) {
         if (!running) still?.let { Image(it, null, Modifier.fillMaxSize()) }
-        // Before Android 9 there's no decoder for the animation: the picture stays.
-        if (moving && Build.VERSION.SDK_INT >= 28) AnimatedWebp(file, Modifier.fillMaxSize(), onReady = { running = true })
+        // Before Android 9 there's no decoder for the animation, and with animations turned off in the
+        // phone's settings none is wanted: the picture stays, the sound still plays.
+        if (moving && Build.VERSION.SDK_INT >= 28 && ValueAnimator.areAnimatorsEnabled()) AnimatedWebp(file, Modifier.fillMaxSize(), onReady = { running = true })
     }
 }
 
