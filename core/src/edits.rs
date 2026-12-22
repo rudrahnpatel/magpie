@@ -136,8 +136,9 @@ struct Files {
     sound: Option<String>,
 }
 
-fn a11y(title: &Option<String>) -> Option<String> {
-    title.as_ref().map(|t| format!("Sound sticker: {t}").chars().take(validate::A11Y_MAX_CHARS).collect())
+fn a11y(title: &Option<String>, has_sound: bool) -> Option<String> {
+    let kind = if has_sound { "Sound sticker" } else { "Sticker" };
+    title.as_ref().map(|t| format!("{kind}: {t}").chars().take(validate::A11Y_MAX_CHARS).collect())
 }
 
 fn filler_emojis(emojis: &[String]) -> Vec<String> {
@@ -332,7 +333,7 @@ impl Store {
                 Some(o) if !o.emojis.is_empty() => o.emojis.clone(),
                 _ => vec![DEFAULT_EMOJI.to_string()],
             },
-            accessibility_text: a11y(&title),
+            accessibility_text: a11y(&title, c.has_sound),
             title,
             source_url: s.source_url.clone(),
             variant_of: None,

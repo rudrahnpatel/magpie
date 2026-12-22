@@ -584,6 +584,7 @@ mod tests {
         let r = st.add_sticker(&p.identifier, &n).unwrap();
         let s = &r.pack.stickers[0];
         assert_eq!((s.sound_file.clone(), s.duration_ms), (None, 0));
+        assert!(s.accessibility_text.as_deref().is_none_or(|t| t.starts_with("Sticker: ")));
         // Quick-add fillers of a soundless sticker are soundless too.
         let mut n2 = sticker(&src.0, 2, 1);
         fs::remove_file(&n2.sound_path).unwrap();

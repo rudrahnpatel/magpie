@@ -25,6 +25,8 @@ data class EditSettings(
     val outline: Boolean = false,
     /** Where the stored file starts in the original video, so the editor can show the original's times. */
     val origin: Double = 0.0,
+    /** The words on the sticker. */
+    val caption: Caption = Caption(),
 ) {
     val motionStop: Int
         get() = AnimatedSticker.FPS_STOPS.indices.minBy { kotlin.math.abs(AnimatedSticker.FPS_STOPS[it] - fps) }
@@ -48,6 +50,7 @@ data class EditSettings(
         .put("animated", animated).put("fps", fps)
         .put("remove_bg", removeBg).put("cut_model", cutModel.name)
         .put("outline", outline).put("origin_s", origin)
+        .apply { caption.toJson()?.let { put("caption", it) } }
 
     companion object {
         private val PHOTO_NAME = Regex("photo_\\d{1,3}\\.(jpg|png|webp)")
@@ -77,6 +80,7 @@ data class EditSettings(
                 cutModel = CutModel.entries.firstOrNull { it.name == o.optString("cut_model") } ?: d.cutModel,
                 outline = o.optBoolean("outline", true), // every sticker had it before it was a choice
                 origin = num(o, "origin_s", 0.0).coerceAtLeast(0.0),
+                caption = Caption.fromJson(o.optJSONObject("caption")),
             )
         }
     }

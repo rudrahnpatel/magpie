@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
                 val kept = rememberSaveableStateHolder()
                 BackHandler(enabled = settings) { settings = false }
                 BackHandler(enabled = !settings && home && openPack != null) { openPack = null }
-                BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
+                BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.back() }
                 BackHandler(enabled = !settings && photo != null) { if (photo?.post?.editing != null) photoVm.doneEditing() else photoVm.close() }
                 when {
                     packFile is PackFileViewModel.State.Preview -> PackFileScreen(packFiles, packFile as PackFileViewModel.State.Preview)

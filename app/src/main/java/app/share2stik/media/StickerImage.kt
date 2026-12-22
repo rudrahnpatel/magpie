@@ -163,9 +163,10 @@ object StickerImage {
 
     /**
      * The still sticker: the crop of [src] fitted into the 512 canvas (transparent letterbox for
-     * non-square crops), rounded corners and, with [outline], a white border around the picture.
+     * non-square crops), rounded corners and, with [outline], a white border around the picture;
+     * [caption] on top of it all.
      */
-    fun compose(src: Bitmap?, crop: Crop, video: VideoSize?, outline: Boolean, inner: Int = SIDE): Bitmap {
+    fun compose(src: Bitmap?, crop: Crop, video: VideoSize?, outline: Boolean, inner: Int = SIDE, caption: Caption = Caption()): Bitmap {
         val out = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val vw = video?.width ?: src?.width ?: 1
@@ -189,6 +190,7 @@ object StickerImage {
         }
         c.restore()
         if (outline) c.drawRoundRect(inset, radius, radius, outlinePaint(edge.stroke))
+        caption.draw(c, box.top, box.bottom)
         return out
     }
 
@@ -210,10 +212,10 @@ object StickerImage {
      * near-invisible corner pixels, so libwebp never trims the first frame below full canvas) and
      * the blink pixel (alternate frames, so a still video still gives distinct frames).
      * The content always fills the canvas on its long axis. Returns the content size. Files are
-     * reused when they exist, so name them by content size and outline. Without [outline] the
+     * reused when they exist, so name them by content size, outline and [caption] (part of the overlay). Without [outline] the
      * mask covers the whole content box and the overlay holds only the corner marks.
      */
-    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File, outline: Boolean, blinkAlpha: Int = 5): Pair<Int, Int> {
+    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File, outline: Boolean, blinkAlpha: Int = 5, caption: Caption = Caption()): Pair<Int, Int> {
         val (cw, ch) = contentSize(ratio, SIDE)
         if (mask.exists() && overlay.exists() && blink.exists()) return cw to ch
         val edge = edge(SIDE, outline)
@@ -230,6 +232,7 @@ object StickerImage {
             val box = RectF((SIDE - cw) / 2f, (SIDE - ch) / 2f, (SIDE + cw) / 2f, (SIDE + ch) / 2f)
             box.inset(edge.inset, edge.inset)
             if (outline) drawRoundRect(box, radius, radius, outlinePaint(edge.stroke))
+            caption.draw(this, (SIDE - ch) / 2f, (SIDE + ch) / 2f)
             val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
             for ((x, y) in listOf(0f to 0f, SIDE - 2f to 0f, 0f to SIDE - 2f, SIDE - 2f to SIDE - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }

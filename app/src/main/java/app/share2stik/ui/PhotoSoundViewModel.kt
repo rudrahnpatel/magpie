@@ -9,6 +9,7 @@ import app.share2stik.Paths
 import app.share2stik.Prefs
 import app.share2stik.core.Core
 import app.share2stik.media.Audio
+import app.share2stik.media.Caption
 import app.share2stik.media.Crop
 import app.share2stik.media.BatchPlan
 import app.share2stik.media.DlOptions
@@ -72,7 +73,7 @@ data class PostSlideUi(val index: Int, val thumb: Bitmap?, val file: File?)
 
 /**
  * An Instagram photo post being turned into stickers. A single picture runs the normal Photo + sound
- * flow (a sound is needed); a carousel ([carousel]) is a batch: tick slides, crop each if wanted,
+ * flow (the sound is optional); a carousel ([carousel]) is a batch: tick slides, crop each if wanted,
  * make N stickers, with no sound unless [withSound].
  */
 data class PostUi(
@@ -108,9 +109,13 @@ data class PhotoState(
     val edit: EditTarget? = null,
     /** White border around the picture; one choice for a whole batch. */
     val outline: Boolean = Prefs.outline.value,
+    /** As typed; cleaned where it's drawn or stored. A single picture's only, never a batch's. */
+    val caption: Caption = Caption(),
 ) {
-    /** A sticker made without sound can be edited without one. */
-    val soundOptional: Boolean get() = edit?.settings?.hasSound == false
+    /** No sound, and none on its way: it can be made as it is, silent. */
+    val silent: Boolean get() = sound is PhotoSound.None || sound is PhotoSound.Failed
+    /** Saving this edit would take the sticker's sound away. */
+    val dropsSound: Boolean get() = silent && edit?.settings?.hasSound == true
     /** A batch (carousel) screen is up: the grid, not a single photo. */
     val inBatchGrid: Boolean get() = post?.carousel == true && post.editing == null
     val size: VideoSize? get() = photo?.let { VideoSize(it.width, it.height) }
@@ -183,14 +188,21 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
             val s = _state.value ?: return@launch
             val photo = s.photo ?: return@launch
             val crop = s.crop
-            val bmp = withContext(Dispatchers.Default) { StickerImage.compose(photo, crop, s.size, s.outline) }
-            _state.update { if (it?.crop == crop && it.outline == s.outline && it.photo === photo) it.copy(preview = bmp) else it }
+            val bmp = withContext(Dispatchers.Default) { StickerImage.compose(photo, crop, s.size, s.outline, caption = if (s.post?.carousel == true) Caption() else s.caption) }
+            _state.update { if (it?.crop == crop && it.outline == s.outline && it.caption == s.caption && it.photo === photo) it.copy(preview = bmp) else it }
         }
     }
 
     fun setOutline(on: Boolean) {
         Prefs.setOutline(on)
         _state.update { it?.copy(outline = on) }
+        updatePreview()
+    }
+
+    fun setCaption(c: Caption) {
+        val s = _state.value ?: return
+        if (c == s.caption || s.saving) return
+        _state.value = s.copy(caption = c)
         updatePreview()
     }
 
@@ -206,7 +218,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         closeNow()
         val jobDir = File(Paths.jobsDir(ctx), "photo_" + System.currentTimeMillis()).apply { mkdirs() }
         val log = JobLog("edit ${t.stickerId}").also { _log.value = it }
-        _state.value = PhotoState(jobDir, null, crop = set.crop, edit = t, outline = set.outline)
+        _state.value = PhotoState(jobDir, null, crop = set.crop, edit = t, outline = set.outline, caption = set.caption)
         storedPhoto = null
         storedSound = null
         viewModelScope.launch {
@@ -543,7 +555,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
     fun save(packId: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int, emojis: List<String>, onSaved: (Editor.Saved, JobLog) -> Unit) {
         val s = _state.value ?: return
         val snd = s.sound as? PhotoSound.Ready
-        if (snd == null && !(s.soundOptional && s.sound is PhotoSound.None)) return
+        if (snd == null && !s.silent) return
         val photo = s.photo ?: return
         val edit = s.edit
         if (s.saving) return
@@ -556,7 +568,9 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val work = File(s.jobDir, "out").apply { mkdirs() }
                 val sound = File(work, "sound.opus")
-                val title = snd?.title?.takeIf { it.isNotBlank() } ?: edit?.title ?: "Photo sound"
+                // A sticker without a sound to be named after is named by its words.
+                val words = s.caption.clean().let { listOf(it.top, it.bottom) }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null }
+                val title = snd?.title?.takeIf { it.isNotBlank() } ?: edit?.title ?: words ?: if (snd != null) "Photo sound" else "Photo"
                 val shareCopy = snd?.let {
                     // The clip wasn't touched: the sticker's own sound, not a second encode of it.
                     val same = edit?.sound?.takeIf { f -> snd.madeRange == snd.range && f.isFile }
@@ -572,7 +586,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                 val tray = File(work, "tray.png")
                 val size = s.size
                 log.step("webp") {
-                    val main = withContext(Dispatchers.Default) { StickerImage.compose(photo, s.crop, size, s.outline) }
+                    val main = withContext(Dispatchers.Default) { StickerImage.compose(photo, s.crop, size, s.outline, caption = s.caption) }
                     withContext(Dispatchers.IO) {
                         StickerImage.writeWebp(main, image)
                         StickerImage.writeTray(main, tray)
@@ -594,7 +608,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                     log.step("fillers") {
                         withContext(Dispatchers.Default) {
                             val seen = mutableSetOf(image.readBytes().contentHashCode())
-                            val main = StickerImage.compose(photo, s.crop, size, s.outline)
+                            val main = StickerImage.compose(photo, s.crop, size, s.outline, caption = s.caption)
                             PhotoImport.fillerMarks(fillers).mapIndexedNotNull { i, (x, y) ->
                                 val f = File(work, "variant_$i.webp")
                                 StickerImage.writeWebp(PhotoImport.marked(main, x, y), f)
@@ -607,7 +621,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                 stage("Saving…")
                 val encode = JSONObject().put("kind", "photo").put("bytes", image.length()).put("crop", s.crop.toString())
                 snd?.let { encode.put("sound_start_s", it.range.start).put("sound_len_s", it.range.length) }
-                val settings = photoSettings(staged?.photos?.first() ?: edit?.settings?.photo.orEmpty(), s.crop, s.outline, snd, staged?.offset ?: 0.0).toJson()
+                val settings = photoSettings(staged?.photos?.first() ?: edit?.settings?.photo.orEmpty(), s.crop, s.outline, snd, staged?.offset ?: 0.0).copy(caption = s.caption.clean()).toJson()
                 val new = Core.NewSticker(
                     imagePath = image.absolutePath,
                     soundPath = if (snd != null) sound.absolutePath else "",

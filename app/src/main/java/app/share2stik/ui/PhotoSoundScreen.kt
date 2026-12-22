@@ -116,7 +116,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
     val batchN = if (grid) post!!.selected.size else 1
     val ready = if (grid) {
         batchN > 0 && post!!.slides.none { it.file == null && it.index in post.selected } && (!post.withSound || s.sound is PhotoSound.Ready)
-    } else (s.sound is PhotoSound.Ready || s.soundOptional && s.sound is PhotoSound.None) && s.photo != null
+    } else (s.sound is PhotoSound.Ready || s.silent) && s.photo != null
     val chosenName = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.pack?.name
 
     MakeLayout(
@@ -137,10 +137,11 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                         ready || s.saving || s.photoError != null -> null
                         grid -> if (batchN == 0) "Tick at least one slide." else if (post!!.withSound) "Pick the sound first." else "Waiting for the pictures…"
                         s.photo == null -> "Waiting for the photo…"
-                        else -> "Pick a sound first."
+                        s.sound is PhotoSound.Recording -> "Stop the recording first."
+                        else -> "Waiting for the sound. Cancel it to go without."
                     },
                     problem = false,
-                    button = if (edit != null) "Save changes" else if (grid) "Make $batchN sticker${if (batchN == 1) "" else "s"}" else "Make sticker",
+                    button = if (s.dropsSound) "Save without sound" else if (edit != null) "Save changes" else if (grid) "Make $batchN sticker${if (batchN == 1) "" else "s"}" else if (s.silent) "Make silent" else "Make sticker",
                     enabled = ready && !s.saving,
                     busy = if (s.saving) s.savingStage ?: "Making sticker…" else null,
                     onSave = {
@@ -174,6 +175,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                     }
                 }
             }
+            if (!grid) CaptionPick(s.caption, !s.saving, pvm::setCaption)
             if (edit != null) EditNote(edit, animated = false) else EmojiPick(emojis, !s.saving) { emojis = it }
             // A batch of 3 or more needs no Quick add: the pack gets enough stickers on its own.
             val copies = 3 - haveInPack - batchN.coerceAtLeast(1)
@@ -209,7 +211,7 @@ private fun PhotoStage(s: PhotoState, pvm: PhotoSoundViewModel) {
 
 @Composable
 private fun StickerPreview(s: PhotoState) {
-    val silent = s.soundOptional && s.sound is PhotoSound.None
+    val silent = s.silent
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(72.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -222,7 +224,7 @@ private fun StickerPreview(s: PhotoState) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (silent) "Still sticker, no sound" else "Still sticker with sound", style = MaterialTheme.typography.titleSmall)
-            Quiet(if (silent) "Add a sound if you want one." else "Goes into a still pack. Tap it to hear the sound.")
+            Quiet(if (silent) "It goes out as a normal sticker. Add a sound if you want one." else "Goes into a still pack. Tap it to hear the sound.")
         }
     }
 }
@@ -254,7 +256,10 @@ private fun SoundPanel(s: PhotoState, pvm: PhotoSoundViewModel, vm: MainViewMode
     Panel {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { GroupName("Sound") }
-            if (got != null && !changing) TextButton(onClick = { changing = true }, enabled = !s.saving) { Text("Change") }
+            if (got != null && !changing) {
+                TextButton(onClick = { pvm.cancelSound() }, enabled = !s.saving) { Text("Remove") }
+                TextButton(onClick = { changing = true }, enabled = !s.saving) { Text("Change") }
+            }
         }
         // Once there's a sound, its clip is what matters; where it came from folds away.
         if (got == null || changing) {
@@ -399,7 +404,7 @@ private fun PostNote(s: PhotoState, post: PostUi) {
         post.error != null -> null
         post.songGuess != null && s.sound !is PhotoSound.Failed ->
             "The post's song looks like \"${post.songGuess}\". Looking it up on YouTube: check the title below, or type another name or link."
-        else -> "This post has no video. Pick a sound: link, file or record."
+        else -> "This post is a picture. Add a sound if you want one, or make it without."
     } ?: return
     Remark(text)
 }

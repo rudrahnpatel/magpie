@@ -25,6 +25,7 @@ import app.share2stik.core.Replay
 import app.share2stik.core.SectionCore
 import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.Aspect
+import app.share2stik.media.Caption
 import app.share2stik.media.Crop
 import app.share2stik.media.MaskCache
 import app.share2stik.media.SourceMedia
@@ -134,16 +135,20 @@ class ScreenshotsTest {
         val r = ready()
         edit(r)
         flow<Filmstrip>(vm, "_filmstrip").value = Filmstrip(r.media.video.path, 0.0, 30.0, List(8) { FakeArt.scene(180, 320, it).asImageBitmap() })
+        shot("cut")
+        if (scroll(3000f)) shot("cut-end")
+        val fin = r.copy(finishing = true)
+        edit(fin)
         shot("editor")
         if (click("Pack:")) { shot("editor-pack"); back() }
         for (i in 1..4) if (scroll(420f)) shot("editor-scroll$i") else break
         if (click("Smooth or sharp")) { scroll(300f); shot("editor-quality") }
-        edit(r.copy(removeBg = true, preview = FakeArt.sticker(2), variants = Editor.Variants(), cutProgress = MaskCache.Progress(34, 80)))
+        edit(fin.copy(removeBg = true, preview = FakeArt.sticker(2), variants = Editor.Variants(), cutProgress = MaskCache.Progress(34, 80)))
         scroll(3000f); shot("editor-cutout")
-        edit(r.copy(animated = false)); scroll(3000f); shot("editor-still")
+        edit(fin.copy(animated = false)); scroll(3000f); shot("editor-still")
         val e = packs()[0]
-        edit(r.copy(edit = vm.target(e, e.pack.stickers[0]))); shot("editor-edit")
-        edit(r.copy(saving = true, savingStage = "Making the sound…")); shot("editor-saving")
+        edit(fin.copy(edit = vm.target(e, e.pack.stickers[0]))); shot("editor-edit")
+        edit(fin.copy(saving = true, savingStage = "Making the sound…")); shot("editor-saving")
         edit(Editor.Preparing("Downloading (≤720p)…", 0.42f, true, "42% of 6.1 MB · 1.8 MB/s · 2 s left", SystemClock.elapsedRealtime())); shot("downloading")
         edit(Editor.Failed("This video is private or needs a login. Only public reels and videos work.", {}, true, true)); shot("failed")
         edit(Editor.Saved(e.pack.identifier, e.pack.name, app.filesDir, "Clip", Core.AddResult(e.pack, "a4", 0, 0, emptyList()), e.status)); shot("saved")
@@ -176,6 +181,10 @@ class ScreenshotsTest {
         val s = PhotoState(File(app.cacheDir, "p"), ph, preview = StickerImage.compose(ph, Crop(), VideoSize(900, 1200), false), outline = false)
         flow<PhotoState?>(pvm, "_state").value = s
         shot("photo")
+        val words = Caption("Me after one", "sticker app")
+        flow<PhotoState?>(pvm, "_state").value = s.copy(caption = words, preview = StickerImage.compose(ph, Crop(Aspect.STANDARD), VideoSize(900, 1200), false, caption = words))
+        if (scroll(700f)) shot("photo-text")
+        scroll(-3000f)
         val sound = PhotoSound.Ready(File(app.cacheDir, "s.m4a"), "Monsoon frogs, one hour", null, 42.0, peaks(840), Core.Range(6.0, 11.0))
         flow<PhotoState?>(pvm, "_state").value = s.copy(sound = sound)
         shot("photo-sound")

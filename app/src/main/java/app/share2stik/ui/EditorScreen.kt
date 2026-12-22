@@ -78,12 +78,12 @@ fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
     val snack = rememberMessages(vm)
     val title = when (editor) {
         // A section shows where it sits first ("12:03–12:13 of 24:51 · Title"): long titles get cut at the end.
-        is Editor.Ready -> editor.auto?.title ?: if (editor.edit != null) "Edit · " + (editor.media.title ?: "sticker") else (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
+        is Editor.Ready -> editor.auto?.title ?: if (editor.finishing && editor.edit == null) "Your sticker" else if (editor.edit != null) "Edit · " + (editor.media.title ?: "sticker") else (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
         is Editor.Saved -> if (editor.edited) "Sticker updated" else if (editor.count > 1) "${editor.count} stickers saved" else "Sticker saved"
         else -> "New sticker"
     }
     Scaffold(
-        topBar = { ScreenBar(title, onLeave = vm::cancel, close = true) },
+        topBar = { ScreenBar(title, onLeave = vm::back, close = (editor as? Editor.Ready)?.finishing != true) },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
@@ -257,9 +257,10 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
 
     var picking by rememberSaveable { mutableStateOf(false) }
     val v = s.video
-    MakeLayout(
+    // Step 1: which part, which piece of the picture, and the words. Nothing is encoded yet.
+    if (!s.finishing) MakeLayout(
         Modifier, ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f,
-        shapes = Shapes(s.crop.aspect, enabled = v != null && !s.saving) { vm.setCrop(Crop(it)) },
+        shapes = Shapes(s.crop.aspect, enabled = v != null) { vm.setCrop(Crop(it)) },
         stage = {
             AndroidView(
                 factory = { c ->
@@ -275,16 +276,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             )
             if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
         },
-        bar = {
-            if (edit != null) EditNote(edit, s.animated)
-            SaveBar(
-                pack = if (inPlace) null else chosen?.pack?.name ?: newName.trim().ifEmpty { "New pack" }, onPack = { picking = true },
-                note = if (fits) null else "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.", problem = true,
-                button = if (edit != null) "Save changes" else if (both) "Make 2 stickers" else "Make sticker",
-                enabled = fits && !(moving && edit.mustStay), busy = if (s.saving) s.savingStage ?: "Making the sticker…" else null,
-                onSave = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both, emojis) },
-            )
-        },
+        bar = { MainButton("Next", { playing = false; vm.next() }, Modifier.fillMaxWidth()) },
     ) {
         s.editNote?.let { Remark(it) }
         ClipHead(playing, { playing = !playing }, s.range, origin)
@@ -301,9 +293,27 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             )
             s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
         }
+        CaptionPick(s.caption, true, vm::setCaption, s.preview)
+        DebugPanelIfOn(vm)
+    }
+    // Step 2: the sticker itself, and what changes how it's made.
+    else MakeLayout(
+        Modifier, ratio = 1f, shapes = null,
+        stage = { StickerStage(s) },
+        bar = {
+            if (edit != null) EditNote(edit, s.animated)
+            SaveBar(
+                pack = if (inPlace) null else chosen?.pack?.name ?: newName.trim().ifEmpty { "New pack" }, onPack = { picking = true },
+                note = if (fits) null else "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.", problem = true,
+                button = if (edit != null) "Save changes" else if (both) "Make 2 stickers" else "Make sticker",
+                enabled = fits && !(moving && edit.mustStay), busy = if (s.saving) s.savingStage ?: "Making the sticker…" else null,
+                onSave = { vm.save(packChoice, newName, quickAdd && quickAddApplies, both, emojis) },
+            )
+        },
+    ) {
+        StickerFacts(s, vm, origin)
         Segments(listOf(true to "Animated", false to "Still"), s.animated, vm::setAnimated, enabled = { !s.saving && (!it || v != null) })
         LookTiles(s, vm)
-        StickerPreview(s, vm, origin)
         // A stored sticker's emoji are changed in its sheet, without making it again.
         if (edit == null) EmojiPick(emojis, !s.saving) { emojis = it }
         if (quickAddApplies) CopiesSwitch(fillers, quickAdd, !s.saving) { quickAdd = it }
@@ -324,56 +334,60 @@ internal fun ClipHead(playing: Boolean, onPlay: () -> Unit, range: Core.Range, o
     }
 }
 
-/** The sticker as it will be sent, and what decides how it looks in motion or which frame it is. */
+/** The sticker as it will be sent, as big as the screen allows. */
 @Composable
-private fun StickerPreview(s: Editor.Ready, vm: MainViewModel, origin: Double) {
+private fun StickerStage(s: Editor.Ready) {
     val v = s.variants
-    val c = MaterialTheme.colorScheme
+    val done = v.results[s.motionStop]
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        // The chosen stop if it's done, else the nearest finished one while it encodes.
+        val shown = done ?: v.results.minByOrNull { abs(it.key - s.motionStop) }?.value
+        when {
+            s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(10.dp))
+            s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(10.dp))
+            else -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+        }
+        if (s.animated && done == null && v.error == null && v.failed[s.motionStop] == null) {
+            CircularProgressIndicator(Modifier.align(Alignment.BottomEnd).padding(14.dp).size(20.dp), strokeWidth = 2.dp)
+        }
+    }
+}
+
+/** What is known about the sticker on the stage, and what decides how it moves or which frame it is. */
+@Composable
+private fun StickerFacts(s: Editor.Ready, vm: MainViewModel, origin: Double) {
+    val v = s.variants
     val done = v.results[s.motionStop]
     val failed = v.failed[s.motionStop]
     val fps = AnimatedSticker.FPS_STOPS[s.motionStop]
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(116.dp).clip(Magpie.Talking).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-            // The chosen stop if it's done, else the nearest finished one while it encodes.
-            val shown = done ?: v.results.minByOrNull { abs(it.key - s.motionStop) }?.value
-            when {
-                s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(8.dp))
-                s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(8.dp))
-                else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (s.animated) {
+            val built by vm.proxyProgress.collectAsState().value.collectAsState()
+            val fallback = if (failed != null) vm.fallbackStop(s)?.let { AnimatedSticker.FPS_STOPS[it] } else null
+            Text(if (done != null) "${done.fps} fps, ${done.bytes / 1024} KB" else "$fps fps", style = MaterialTheme.typography.titleMedium)
+            Quiet(
+                when {
+                    v.error != null -> v.error
+                    failed != null -> "$failed: it will be saved at ${fallback ?: "a lower"} fps."
+                    done != null -> "Ready. WhatsApp allows 500 KB."
+                    v.estimates[s.motionStop] != null -> v.estimates.getValue(s.motionStop)
+                    v.stage == "Optimizing video…" -> "Getting the video ready… ${(built * 100).roundToInt()}%"
+                    else -> v.stage ?: "Making the sticker…"
+                },
+                // Only a real failure is red; a soft picture or a lower fps is just a note.
+                error = v.error != null,
+            )
+            val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
+            if (failed == null && q != null && q < 30) {
+                Quiet(if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "The picture is soft; a lower fps is sharper." else "The picture is soft; a shorter clip is sharper.")
             }
-            if (s.animated && done == null && v.error == null && failed == null) {
-                CircularProgressIndicator(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(14.dp), strokeWidth = 2.dp)
-            }
-        }
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            if (s.animated) {
-                val built by vm.proxyProgress.collectAsState().value.collectAsState()
-                val fallback = if (failed != null) vm.fallbackStop(s)?.let { AnimatedSticker.FPS_STOPS[it] } else null
-                Text(if (done != null) "${done.fps} fps, ${done.bytes / 1024} KB" else "$fps fps", style = MaterialTheme.typography.titleMedium)
-                Quiet(
-                    when {
-                        v.error != null -> v.error
-                        failed != null -> "$failed: it will be saved at ${fallback ?: "a lower"} fps."
-                        done != null -> "Ready. WhatsApp allows 500 KB."
-                        v.estimates[s.motionStop] != null -> v.estimates.getValue(s.motionStop)
-                        v.stage == "Optimizing video…" -> "Getting the video ready… ${(built * 100).roundToInt()}%"
-                        else -> v.stage ?: "Making the sticker…"
-                    },
-                    // Only a real failure is red; a soft picture or a lower fps is just a note.
-                    error = v.error != null,
-                )
-                val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
-                if (failed == null && q != null && q < 30) {
-                    Quiet(if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "The picture is soft; a lower fps is sharper." else "The picture is soft; a shorter clip is sharper.")
-                }
-            } else {
-                Text("Frame at ${clock(origin + s.frameTime)}", style = MaterialTheme.typography.titleMedium)
-                if (s.range.length > 0.05) Slider(
-                    value = s.frameTime.toFloat(),
-                    onValueChange = { vm.setFrame(it.toDouble()) },
-                    valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
-                )
-            }
+        } else {
+            Text("Frame at ${clock(origin + s.frameTime)}", style = MaterialTheme.typography.titleMedium)
+            if (s.range.length > 0.05) Slider(
+                value = s.frameTime.toFloat(),
+                onValueChange = { vm.setFrame(it.toDouble()) },
+                valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
+            )
         }
     }
     if (s.animated) Fold("Smooth or sharp", if (s.autoMotion) "Auto: the smoothest that still looks good" else "$fps fps, set by you") {

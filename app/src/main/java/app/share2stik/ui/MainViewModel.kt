@@ -18,6 +18,7 @@ import app.share2stik.media.Cutout
 import app.share2stik.media.CutoutEncode
 import app.share2stik.media.MaskCache
 import app.share2stik.media.Audio
+import app.share2stik.media.Caption
 import app.share2stik.media.Crop
 import app.share2stik.media.PhotoPostException
 import app.share2stik.media.Proxy
@@ -112,6 +113,10 @@ sealed interface Editor {
         val auto: Auto? = null,
         /** White border around a normal sticker; a cut-out always has its own outline. */
         val outline: Boolean = false,
+        /** As typed; cleaned where it's drawn or stored. */
+        val caption: Caption = Caption(),
+        /** Step 2: the clip, crop and text are settled and the sticker is being made. Step 1 encodes nothing. */
+        val finishing: Boolean = false,
         /** Where [media] starts in the original video. */
         val origin: Double = 0.0,
         /** The clip whose sound is the edited sticker's: that sound is used as it is, not encoded again. */
@@ -428,7 +433,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     edit == null -> ready
                     set != null -> ready.copy(
                         frameTime = set.frame.coerceIn(range.start, range.end), crop = set.crop, animated = set.animated && size != null,
-                        motionStop = set.motionStop, autoMotion = false, removeBg = auto?.removeBg ?: set.removeBg, cutModel = set.cutModel,
+                        motionStop = set.motionStop, autoMotion = false, removeBg = auto?.removeBg ?: set.removeBg, cutModel = set.cutModel, caption = set.caption,
                         // A cut-out never had the border: if its background comes back, the usual choice counts.
                         outline = if (set.removeBg) ready.outline else set.outline,
                     )
@@ -456,8 +461,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 val opened = _editor.value as? Editor.Ready
-                if (opened?.removeBg == true && !opened.animated) prepareStillCutout() else updatePreview(opened?.frameTime ?: range.start)
-                scheduleAnim()
+                updatePreview(opened?.frameTime ?: range.start)
             } catch (e: CancellationException) {
                 log.add("job", "cancelled")
                 withContext(NonCancellable) { log.save(ctx) }
@@ -575,6 +579,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scheduleAnim()
     }
 
+    /** Step 1 → 2: only now is anything encoded. The working copy has been building since the video opened. */
+    fun next() {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (s.finishing) return
+        _editor.value = s.copy(finishing = true)
+        if (s.removeBg && !s.animated) prepareStillCutout() else updatePreview(s.frameTime)
+        scheduleAnim(settle = false)
+    }
+
+    /** Back one step; out of the editor from the first. What's encoded stays, for when nothing changes. */
+    fun back() {
+        val s = _editor.value as? Editor.Ready
+        if (s == null || !s.finishing || s.saving) return cancel()
+        animJob?.cancel()
+        _editor.value = s.copy(finishing = false, cutoutNote = null, cutProgress = null)
+        updatePreview(s.frameTime)
+    }
+
     fun setFrame(t: Double) {
         val s = _editor.value as? Editor.Ready ?: return
         val f = t.coerceIn(s.range.start, s.range.end)
@@ -612,9 +634,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob = viewModelScope.launch {
             delay(120) // debounce while dragging
             val s = _editor.value as? Editor.Ready ?: return@launch
-            val (bmp, note) = stillImage(s, t, _log.value)
+            // Cutting out is step 2's work: until then the picture as it is.
+            val (bmp, note) = stillImage(if (s.finishing) s else s.copy(removeBg = false), t, _log.value)
             _editor.update { cur ->
-                if (cur is Editor.Ready && cur.frameTime == t && cur.removeBg == s.removeBg && cur.crop == s.crop && cur.outline == s.outline) cur.copy(preview = bmp, cutoutNote = note) else cur
+                if (cur is Editor.Ready && cur.frameTime == t && cur.finishing == s.finishing && cur.removeBg == s.removeBg && cur.crop == s.crop && cur.outline == s.outline && cur.caption == s.caption) cur.copy(preview = bmp, cutoutNote = note) else cur
             }
         }
     }
@@ -625,6 +648,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (on == s.outline) return
         _editor.value = s.copy(outline = on)
         if (s.animated) scheduleAnim() else updatePreview(s.frameTime)
+    }
+
+    fun setCaption(c: Caption) {
+        val s = _editor.value as? Editor.Ready ?: return
+        if (c == s.caption || s.saving) return
+        _editor.value = s.copy(caption = c)
+        if (c.clean() == s.caption.clean()) return
+        updatePreview(s.frameTime)
+        scheduleAnim()
     }
 
     fun setRemoveBg(on: Boolean) {
@@ -655,7 +687,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val frame = StickerImage.frameAt(s.media.video, t, BackgroundRemover.GRAB_MAX)
                     if (frame != null) {
                         try {
-                            return BackgroundRemover.cutout(frame, s.crop, s.video, log) to null
+                            return s.caption.drawOn(BackgroundRemover.cutout(frame, s.crop, s.video, log)) to null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: BackgroundRemover.NoSubjectException) {
@@ -669,10 +701,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is BackgroundRemover.ModelState.Unavailable -> st.reason
                 else -> "The cut-out model is still downloading"
             }
-            val plain = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline) }
+            val plain = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline, caption = s.caption) }
             return plain to note
         }
-        return withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline) } to null
+        return withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline, caption = s.caption) } to null
     }
 
     fun setCutModel(m: CutModel) {
@@ -736,9 +768,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun Editor.Ready.animKey() = "${Audio.fmt(range.start)}|${Audio.fmt(range.end)}|$crop|${if (removeBg) cutModel.name else "-"}|$outline"
+    private fun Editor.Ready.animKey() = "${Audio.fmt(range.start)}|${Audio.fmt(range.end)}|$crop|${if (removeBg) cutModel.name else "-"}|$outline|${caption.clean()}"
 
-    private fun Editor.Ready.animJob() = proxy?.let { AnimatedSticker.Job(it, range.start, range.length, crop, outline = outline) }
+    private fun Editor.Ready.animJob() = proxy?.let { AnimatedSticker.Job(it, range.start, range.length, crop, outline = outline, caption = caption.clean()) }
 
     private var animJob: Job? = null
     private var animSeq = 0
@@ -747,21 +779,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _editor.update { if (it is Editor.Ready && it.variants.key == key) it.copy(variants = f(it.variants)) else it }
 
     /**
-     * ~600 ms after the range or crop settles: wait for the proxy to cover the clip, measure the
+     * Step 2 only ([next]), at once; ~600 ms after a later change settles: wait for the proxy to cover the clip, measure the
      * size model, then encode every slider stop, nearest to the chosen stop first, one at a time
      * at low priority. A range/crop change cancels and starts over; the slider only reorders.
      */
-    private fun scheduleAnim() {
+    private fun scheduleAnim(settle: Boolean = true) {
         animJob?.cancel()
         val s0 = _editor.value as? Editor.Ready ?: return
-        if (!s0.animated || s0.saving) return
+        if (!s0.finishing || !s0.animated || s0.saving) return
         val key = s0.animKey()
         if (s0.variants.key != key) {
             s0.variants.results.values.forEach { it.file.delete() }
             _editor.value = s0.copy(variants = Editor.Variants(key = key, stage = "Waiting…"))
         }
         animJob = viewModelScope.launch {
-            if ((_editor.value as? Editor.Ready)?.variants?.results?.isEmpty() != false) delay(600)
+            if (settle && (_editor.value as? Editor.Ready)?.variants?.results?.isEmpty() != false) delay(600)
             val s = _editor.value as? Editor.Ready ?: return@launch
             val plainJob = s.animJob() ?: return@launch
             val log = _log.value
@@ -903,7 +935,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // A cut-out's tray is its own first frame (subject + outline), not the plain crop.
                 val first = withContext(Dispatchers.Default) {
                     (if (r.cutout) android.graphics.BitmapFactory.decodeFile(image.absolutePath) else null)
-                        ?: StickerImage.compose(StickerImage.frameAt(s.media.video, s.range.start), s.crop, s.video, s.outline)
+                        ?: StickerImage.compose(StickerImage.frameAt(s.media.video, s.range.start), s.crop, s.video, s.outline, caption = s.caption)
                 }
                 withContext(Dispatchers.IO) { StickerImage.writeTray(first, tray) }
             }
@@ -967,7 +999,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun Editor.Ready.editSettings() = EditSettings(
         start = range.start, end = range.end, frame = frameTime, crop = crop, animated = animated,
         fps = AnimatedSticker.FPS_STOPS[motionStop], removeBg = removeBg, cutModel = cutModel,
-        outline = outline, origin = origin,
+        outline = outline, origin = origin, caption = caption.clean(),
     )
 
     /**

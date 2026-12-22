@@ -92,13 +92,17 @@ object AnimatedSticker {
         val picture: PictureEncoder? = null,
         /** White border around the picture (a cut-out's own outline is part of [picture]). */
         val outline: Boolean = false,
+        /** Cleaned ([Caption.clean]): it names files and encodes. Drawn over every frame. */
+        val caption: Caption = Caption(),
     ) {
         val ratio get() = crop.ratio(proxy.width, proxy.height)
         /** Content box on the 512 canvas: fills it on the long axis. */
         val content get() = StickerImage.contentSize(ratio, StickerImage.SIDE)
-        val key get() = "${proxy.dir}|${Audio.fmt(startS)}|${Audio.fmt(lengthS)}|$crop|${picture?.key}|$outline"
-        /** Names the mask and overlay files: they depend on the content size and the border. */
-        val assets get() = "${content.first}x${content.second}${if (outline) "_o" else ""}"
+        val key get() = "$modelKey|$caption"
+        /** The size model's: a caption costs next to nothing (it doesn't move), so it needs no new measuring. */
+        val modelKey get() = "${proxy.dir}|${Audio.fmt(startS)}|${Audio.fmt(lengthS)}|$crop|${picture?.key}|$outline"
+        /** Names the mask and overlay files: they depend on the content size, the border and the caption. */
+        val assets get() = "${content.first}x${content.second}${if (outline) "_o" else ""}${if (caption.isEmpty) "" else "_" + Integer.toHexString(caption.hashCode())}"
     }
 
     data class Result(
@@ -187,7 +191,7 @@ object AnimatedSticker {
      * 3 ffmpeg runs in parallel, each one decode split into three qualities.
      */
     suspend fun model(ctx: Context, job: Job, work: File, log: JobLog?): Model {
-        synchronized(models) { models[job.key] }?.let { return it }
+        synchronized(models) { models[job.modelKey] }?.let { return it }
         job.proxy.await(job.startS, job.lengthS)
         val t0 = System.nanoTime()
         work.mkdirs()
@@ -233,14 +237,14 @@ object AnimatedSticker {
                 }
             }.flatMap { it.await() }.toMap()
         }
-        val m = Model(job.key, bpf)
+        val m = Model(job.modelKey, bpf)
         log?.add("anim", String.format(Locale.ROOT, "size model in %.1f s (%d pieces, %d frames): ", (System.nanoTime() - t0) / 1e9, pieces.size, n) +
             bpf.entries.joinToString(" · ") { (k, v) -> "d${k.first} q${k.second} ${"%.1f".format(Locale.ROOT, v / 1024)} KB/f" })
-        synchronized(models) { models[job.key] = m }
+        synchronized(models) { models[job.modelKey] = m }
         return m
     }
 
-    fun cachedModel(job: Job): Model? = synchronized(models) { models[job.key] }
+    fun cachedModel(job: Job): Model? = synchronized(models) { models[job.modelKey] }
 
     // ---------- Encoding ----------
 
@@ -266,7 +270,7 @@ object AnimatedSticker {
         val overlay = File(work, "overlay_$sz.png")
         // Quick-add fillers differ only in the blink pixel's alpha: distinct files, same picture and size.
         val blink = File(work, "blink_${sz}_$variant.png")
-        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline, blinkAlpha = 5 - variant) }
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline, blinkAlpha = 5 - variant, caption = job.caption) }
         val (dw, dh) = StickerImage.contentSize(job.ratio, rung.detail)
         val down = if (dw < cw) "scale=$dw:$dh:flags=lanczos,scale=$cw:$ch:flags=bicubic" else "scale=$cw:$ch:flags=lanczos"
         val n = frames(job.lengthS, fps)
@@ -421,7 +425,7 @@ object AnimatedSticker {
         val mask = File(work, "mask_$sz.png")
         val overlay = File(work, "overlay_$sz.png")
         val blink = File(work, "blink_${sz}_0.png")
-        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline) }
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline, caption = job.caption) }
         await(job)
         val tmp = File(work, "frames.tmp")
         val graph = "[0:v]fps=$RAW_FPS,${cropFilter(job)},scale=$cw:$ch:flags=lanczos,format=rgba[v];" +
