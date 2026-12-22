@@ -105,6 +105,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
     var choosingPack by rememberSaveable { mutableStateOf(false) }
     val haveInPack = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.status?.count ?: 0
     var quickAdd by rememberSaveable { mutableStateOf(true) }
+    var emojis by rememberSaveable(s.jobDir.path) { mutableStateOf(emptyList<String>()) }
     val quickAddApplies = s.edit == null && haveInPack < 2
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) pvm.open(uri) }
 
@@ -143,8 +144,8 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                     enabled = ready && !s.saving,
                     busy = if (s.saving) s.savingStage ?: "Making sticker…" else null,
                     onSave = {
-                        if (grid) pvm.saveBatch(packChoice, chosenName, newName, quickAdd && quickAddApplies && batchN < 3, haveInPack, vm::showSaved, vm::say)
-                        else pvm.save(packChoice, newName, quickAdd && quickAddApplies, haveInPack, vm::showSaved)
+                        if (grid) pvm.saveBatch(packChoice, chosenName, newName, quickAdd && quickAddApplies && batchN < 3, haveInPack, emojis, vm::showSaved, vm::say)
+                        else pvm.save(packChoice, newName, quickAdd && quickAddApplies, haveInPack, emojis, vm::showSaved)
                     },
                 )
             }
@@ -173,7 +174,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                     }
                 }
             }
-            if (edit != null) EditNote(edit, animated = false)
+            if (edit != null) EditNote(edit, animated = false) else EmojiPick(emojis, !s.saving) { emojis = it }
             // A batch of 3 or more needs no Quick add: the pack gets enough stickers on its own.
             val copies = 3 - haveInPack - batchN.coerceAtLeast(1)
             if (quickAddApplies && copies > 0) CopiesSwitch(copies, quickAdd, !s.saving) { quickAdd = it }

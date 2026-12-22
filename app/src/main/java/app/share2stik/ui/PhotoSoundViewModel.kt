@@ -540,7 +540,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
     // ---------- Saving ----------
 
     /** [packId] null = a new still pack named [newPackName] (blank = "My sounds N"). */
-    fun save(packId: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int, onSaved: (Editor.Saved, JobLog) -> Unit) {
+    fun save(packId: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int, emojis: List<String>, onSaved: (Editor.Saved, JobLog) -> Unit) {
         val s = _state.value ?: return
         val snd = s.sound as? PhotoSound.Ready
         if (snd == null && !(s.soundOptional && s.sound is PhotoSound.None)) return
@@ -614,6 +614,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                     trayPath = tray.absolutePath,
                     title = title,
                     sourceUrl = snd?.sourceUrl,
+                    emojis = emojis,
                     variantImagePaths = variants.map { it.absolutePath },
                     encode = encode,
                     project = when {
@@ -678,7 +679,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
      * Stickers already saved stay when a later one fails.
      */
     fun saveBatch(
-        packId: String?, chosenName: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int,
+        packId: String?, chosenName: String?, newPackName: String?, quickAdd: Boolean, haveInPack: Int, emojis: List<String>,
         onSaved: (Editor.Saved, JobLog) -> Unit, say: (String) -> Unit,
     ) {
         val s = _state.value ?: return
@@ -767,6 +768,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                                     trayPath = if (k == 0) tray.absolutePath else null,
                                     title = title,
                                     sourceUrl = null,
+                                    emojis = emojis,
                                     variantImagePaths = fillers.map { it.absolutePath },
                                     encode = JSONObject().put("kind", "photo").put("bytes", image.length()).put("crop", crop.toString())
                                         .put("slide", slide.index).also { e -> snd?.let { e.put("sound_start_s", it.range.start).put("sound_len_s", it.range.length) } },

@@ -29,7 +29,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -207,17 +206,14 @@ private object OldCrop {
     fun known(s: Core.Sticker) = app.share2stik.media.OldMake.of(s.encode).crop != null
 }
 
+/** Saved with a button: every change makes WhatsApp read the pack again. */
 @Composable
 private fun EmojiRow(s: Core.Sticker, onSave: (List<String>) -> Unit) {
-    var text by remember(s.id) { mutableStateOf(s.emojis.joinToString("")) }
-    val parsed = remember(text) { parseEmojis(text) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            text, { text = it.take(60) }, Modifier.weight(1f), singleLine = true, label = { Text("Emoji") },
-            supportingText = { Text(if (parsed.isEmpty()) "Type 1 to 3 emoji" else "WhatsApp finds it by ${parsed.joinToString(" ")}") },
-        )
-        Spacer(Modifier.width(8.dp))
-        TextButton(onClick = { onSave(parsed) }, enabled = parsed.isNotEmpty() && parsed != s.emojis) { Text("Save") }
+    val had = pickedEmojis(s.emojis)
+    var picked by remember(s.id) { mutableStateOf(had) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EmojiPick(picked, enabled = true) { picked = it }
+        if (picked != had) SideButton("Save emoji", { onSave(picked.ifEmpty { listOf(NO_EMOJI) }) }, Modifier.fillMaxWidth())
     }
 }
 

@@ -141,3 +141,11 @@ usual case: the original keeps its background, the copy loses it). `Store::repla
 and gives it the original's emoji (`on_its_own`); the original and other copies are untouched. The app edits a copy
 from its original's title, link, project and record (`EditTarget.of`, `Pack.originalOf`), so older copies
 work too. In the copy's sheet, Remove / Restore background runs without the replace-or-keep question.
+
+## Emoji are picked by tapping (22 Dec 2026)
+
+Every sticker used to get only the core's default 🔊, which nobody searches for. `EmojiPick` (`ui/EmojiRow.kt`) is
+in the editor, Photo + sound (one choice for a whole batch) and the pencil's sheet; up to 3, and none picked still
+stores 🔊. An edit doesn't show it: a stored sticker's emoji change in its sheet without making it again.
+Checked on a phone with WhatsApp 2.26.49: its sticker search finds a sticker by its tag, but the suggestion
+while typing may not offer it. That choice is WhatsApp's, so the app's text only promises the search.

@@ -975,7 +975,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Remove background, also save the normal version. An edit ([Editor.Ready.edit]) replaces its
      * sticker where it is; the pack arguments then only count when its kind changed.
      */
-    fun save(packId: String?, newPackName: String?, quickAdd: Boolean, both: Boolean = false) {
+    fun save(packId: String?, newPackName: String?, quickAdd: Boolean, both: Boolean = false, emojis: List<String> = emptyList()) {
         val s = _editor.value as? Editor.Ready ?: return
         if (s.saving) return
         val edit = s.edit
@@ -1068,7 +1068,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 sourceUrl = s.media.sourceUrl,
                                 variantImagePaths = if (i == made.lastIndex) variants.map { it.absolutePath } else emptyList(),
                                 encode = m.encode,
-                                emojis = if (beside) edit?.emojis.orEmpty() else emptyList(),
+                                emojis = if (beside) edit?.emojis.orEmpty() else emojis,
                                 after = edit?.stickerId?.takeIf { beside },
                                 project = when {
                                     sourceId != null -> Core.NewProject(settings, sourceId = sourceId)

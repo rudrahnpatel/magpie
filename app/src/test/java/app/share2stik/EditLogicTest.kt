@@ -117,6 +117,15 @@ class EditLogicTest {
         assertTrue(oldClipNote(false, false, true, part = true).contains("part you picked"))
     }
 
+    @Test
+    fun emojiPicking() {
+        assertEquals(emptyList<String>(), app.share2stik.ui.pickedEmojis(listOf("🔊", "🔁")))
+        val three = listOf("😂", "😡", "🔥")
+        assertEquals(three, three.fold(emptyList<String>()) { p, e -> app.share2stik.ui.toggleEmoji(p, e) })
+        assertEquals("a fourth is ignored", three, app.share2stik.ui.toggleEmoji(three, "💀"))
+        assertEquals(listOf("😂", "🔥"), app.share2stik.ui.toggleEmoji(three, "😡"))
+    }
+
     /** A Quick-add copy is edited from its original's name, link and emoji, and leaves the original alone. */
     @Test
     fun aCopyIsEditedAsItsOwnSticker() {

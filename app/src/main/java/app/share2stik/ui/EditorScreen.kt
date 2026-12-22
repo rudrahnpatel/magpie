@@ -241,6 +241,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     val chosen = kindPacks.firstOrNull { it.pack.identifier == packChoice }
     val haveInPack = chosen?.status?.count ?: 0
     var quickAdd by rememberSaveable { mutableStateOf(true) }
+    var emojis by rememberSaveable(s.media.jobDir.path) { mutableStateOf(emptyList<String>()) }
     // An edit goes back where it was, unless its kind changed: a pack is all-animated or all-still.
     val edit = s.edit
     val moving = edit != null && edit.animated != s.animated
@@ -281,7 +282,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                 note = if (fits) null else "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.", problem = true,
                 button = if (edit != null) "Save changes" else if (both) "Make 2 stickers" else "Make sticker",
                 enabled = fits && !(moving && edit.mustStay), busy = if (s.saving) s.savingStage ?: "Making the sticker…" else null,
-                onSave = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both) },
+                onSave = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both, emojis) },
             )
         },
     ) {
@@ -303,6 +304,8 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         Segments(listOf(true to "Animated", false to "Still"), s.animated, vm::setAnimated, enabled = { !s.saving && (!it || v != null) })
         LookTiles(s, vm)
         StickerPreview(s, vm, origin)
+        // A stored sticker's emoji are changed in its sheet, without making it again.
+        if (edit == null) EmojiPick(emojis, !s.saving) { emojis = it }
         if (quickAddApplies) CopiesSwitch(fillers, quickAdd, !s.saving) { quickAdd = it }
         DebugPanelIfOn(vm)
     }
