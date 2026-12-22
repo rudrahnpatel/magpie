@@ -2,9 +2,6 @@
 
 # Magpie
 
-*Formerly share2stik. The app id is `app.magpiestickers`; the code's package, the crate and the build settings keep
-the old name.*
-
 Make WhatsApp **stickers with sound** from reels and videos. Share an Instagram reel or a
 YouTube video/short to Magpie, pick up to 10 seconds, crop it, and add it to WhatsApp as a
 looping **animated sticker** with the clip's sound (or a still one).
