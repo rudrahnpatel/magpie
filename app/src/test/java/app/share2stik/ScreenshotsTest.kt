@@ -118,6 +118,7 @@ class ScreenshotsTest {
         if (click("Kettle", "Play") || click("Play")) { shot("library-playing"); click("Stop", "Play") }
         if (click("Open Reels I quote")) { shot("pack"); if (scroll(3000f)) shot("pack-end"); back() }
         if (hold()) { shot("sheet-sticker"); back() }
+        if (click("Change this copy")) { shot("sheet-copy"); back() }
         if (click("Restore background")) { shot("dialog-restore"); click("Cancel") }
         if (click("New pack")) { shot("dialog-new-pack"); click("Cancel") }
         if (scroll(4000f)) shot("library-end")
