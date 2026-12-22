@@ -5,10 +5,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.OsConstants
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.share2stik.Paths
 import app.share2stik.core.PackFileCore
+import app.share2stik.ui.PackFileLogic.sameBytes
 import app.share2stik.wa.StickerContentProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -78,12 +81,24 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
         State.Idle
     }
 
+    private val _sizes = MutableStateFlow<PackFileCore.BackupSizes?>(null)
+    /** What a backup would take, for the question before it; null while counting. */
+    val sizes: StateFlow<PackFileCore.BackupSizes?> = _sizes
+
+    fun loadSizes() {
+        _sizes.value = null
+        viewModelScope.launch {
+            // Unreadable: the backup itself will say why.
+            _sizes.value = withContext(Dispatchers.IO) { runCatching { PackFileCore.backupSizes(root) }.getOrDefault(PackFileCore.BackupSizes(0, 0, 0)) }
+        }
+    }
+
     /** Writes the backup in the cache first, so [uri] is only touched by a finished, checked file. */
-    fun backup(uri: Uri) = run("Backing up your packs…") { dir, token ->
+    fun backup(uri: Uri, projects: Boolean) = run("Backing up your packs…") { dir, token ->
         var touched = false
         try {
             val tmp = File(dir, "backup")
-            val r = PackFileCore.backup(root, tmp, token)
+            val r = PackFileCore.backup(root, tmp, projects, token)
             touched = true
             val checked = save(tmp, uri)
             State.Notice(
@@ -91,6 +106,7 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
                 buildString {
                     append("${PackFileLogic.count(r.packs, "pack")}, ${PackFileLogic.count(r.stickers, "sticker")}, ${PackFileLogic.size(r.bytes)}. ")
                     append(if (checked) "Read back and checked." else "It couldn't be read back from there to check it, so look at the file before you rely on it.")
+                    PackFileLogic.backupEditNote(r)?.let { append("\n\n$it") }
                     if (r.warnings.isNotEmpty()) append("\n\nNot everything could be included:\n" + r.warnings.joinToString("\n") { "• $it" })
                 },
             )
@@ -113,10 +129,17 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
         val out = runCatching { cr.openOutputStream(uri, "wt") }.getOrNull() ?: cr.openOutputStream(uri, "w")
             ?: throw IOException("That place can't be written to.")
         val len = from.length()
-        from.inputStream().use { i -> out.use { o -> copy(i, o, len) { n -> _state.update { if (it is State.Busy) it.copy(progress = n.toFloat() / len) else it } } } }
+        fun show(n: Long) = _state.update { if (it is State.Busy) it.copy(progress = n.toFloat() / len) else it }
+        try {
+            from.inputStream().use { i -> out.use { o -> copy(i, o) { n -> show(n); true } } }
+        } catch (e: IOException) {
+            if ((e.cause as? ErrnoException)?.errno == OsConstants.ENOSPC) throw IOException("There isn't enough free space in that place: the backup takes ${PackFileLogic.size(len)}.", e)
+            throw e
+        }
+        _state.update { if (it is State.Busy) State.Busy("Checking the saved backup…", 0f) else it }
         return runInterruptible(Dispatchers.IO) {
             val back = runCatching { cr.openInputStream(uri) }.getOrNull() ?: return@runInterruptible false
-            val same = back.use { b -> from.inputStream().use { a -> sameBytes(a, b) } }
+            val same = back.use { b -> from.inputStream().use { a -> sameBytes(a, b, ::show) } }
             if (!same) throw IOException("The saved file doesn't match the backup. Try another place.")
             true
         }
@@ -146,20 +169,30 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
     /** Copies the file in (the permission to read it doesn't last), checks it, shows the preview. */
     fun open(uri: Uri) = run("Checking the file…", keepDir = true) { dir, token ->
         val file = File(dir, "in")
-        val max = PackFileCore.info.maxBytes
+        // Only a hint: the sender can say anything, or nothing. The real size is counted below.
+        val said = runCatching { ctx.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: -1
         val input = runInterruptible(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri) } ?: throw IOException("The file can't be read.")
         input.buffered().use { i ->
             // Tells most other files apart at once, instead of after copying a whole film.
             val zip = runInterruptible(Dispatchers.IO) { i.mark(4); PackFileLogic.startsLikeZip(ByteArray(4) { i.read().toByte() }).also { i.reset() } }
             if (!zip) throw PackFileCore.Refused(PackFileCore.FailKind.NOT_OURS, "This is some other kind of file.")
+            val need = PackFileLogic.spaceToOpen(said)
+            if (dir.usableSpace < need + MIN_FREE) throw IOException("Not enough free space on the phone: opening this file needs about ${PackFileLogic.size(need + MIN_FREE)}.")
             file.outputStream().use { o ->
-                copy(i, o, max) { n ->
+                // The start holds the list of packs: enough to turn away other files, and to know how big this one can be.
+                val head = PackFileCore.info.headBytes
+                copy(i, o) { n -> n < head }
+                val max = PackFileCore.sizeLimit(file)
+                copy(i, o, file.length()) { n ->
                     if (dir.usableSpace < MIN_FREE) throw IOException("Not enough free space on the phone.")
-                    if (n > max) throw PackFileCore.Refused(PackFileCore.FailKind.NOT_OURS, "This file is too big to be a sticker pack.")
+                    if (n > max) throw PackFileCore.Refused(PackFileCore.FailKind.DAMAGED, "The file is bigger than any sticker backup can be.")
+                    if (said > 0) _state.update { if (it is State.Busy) it.copy(progress = (n.toFloat() / said).coerceAtMost(1f)) else it }
+                    true
                 }
             }
         }
-        val opened = PackFileCore.open(root, file, File(dir, STAGING), token)
+        _state.update { if (it is State.Busy) it.copy(progress = null) else it }
+        val opened = PackFileLogic.clean(PackFileCore.open(root, file, File(dir, STAGING), token))
         file.delete()
         State.Preview(opened, dir, opened.packs.mapTo(mutableSetOf()) { it.index })
     }
@@ -174,7 +207,7 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = p.copy(importing = true, error = null)
         viewModelScope.launch {
             // Quick (renames) and all or nothing: no cancel in the middle.
-            val r = withContext(NonCancellable + Dispatchers.IO) { runCatching { PackFileCore.commit(root, File(p.dir, STAGING), p.selected, p.replace) } }
+            val r = withContext(NonCancellable + Dispatchers.IO) { runCatching { PackFileCore.commit(root, File(p.dir, STAGING), p.opened, p.selected, p.replace) } }
             r.onSuccess {
                 ctx.contentResolver.notifyChange(StickerContentProvider.METADATA_URI, null)
                 _imported.send(PackFileLogic.doneMessage(p.opened, it))
@@ -242,29 +275,19 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Copies at most a little over [max] bytes; [onBytes] sees the running total and may throw. */
-    private suspend fun copy(i: InputStream, o: OutputStream, max: Long, onBytes: (Long) -> Unit) = runInterruptible(Dispatchers.IO) {
+    /** Copies until the end, or until [onBytes] says false; it sees the running total and may throw. */
+    private suspend fun copy(i: InputStream, o: OutputStream, from: Long = 0, onBytes: (Long) -> Boolean) = runInterruptible(Dispatchers.IO) {
         val buf = ByteArray(256 * 1024)
-        var n = 0L
-        while (n <= max) {
+        var n = from
+        while (true) {
             if (Thread.interrupted()) throw InterruptedException()
             val r = i.read(buf)
             if (r < 0) break
             o.write(buf, 0, r)
             n += r
-            onBytes(n)
+            if (!onBytes(n)) break
         }
         o.flush()
-    }
-
-    private fun sameBytes(a: InputStream, b: InputStream): Boolean {
-        val x = a.buffered(65536)
-        val y = b.buffered(65536)
-        while (true) {
-            val c = x.read()
-            if (c != y.read()) return false
-            if (c < 0) return true
-        }
     }
 
     override fun onCleared() {

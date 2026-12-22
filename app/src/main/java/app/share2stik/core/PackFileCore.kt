@@ -11,17 +11,25 @@ object PackFileCore {
     /** The core refused the file or couldn't finish; [message] is ready to show. */
     class Refused(val kind: FailKind, message: String) : Exception(message)
 
-    data class Info(val ext: String, val maxBytes: Long)
+    /** [headBytes]: this much of a file's start is enough for [sizeLimit]. */
+    data class Info(val ext: String, val headBytes: Long)
 
-    /** The file extension and the size no valid file can exceed; both are defined in Rust only. */
+    /** Defined in Rust only. */
     val info: Info by lazy {
         val o = Core.invoke("pack_file_info") as JSONObject
-        Info(o.getString("ext"), o.getLong("max_bytes"))
+        Info(o.getString("ext"), o.getLong("head_bytes"))
     }
 
-    data class Exported(val bytes: Long, val packs: Int, val stickers: Int, val warnings: List<String>)
+    /** [editable] and [notEditable]: stickers whose edit project is in the file, and whose isn't. */
+    data class Exported(val bytes: Long, val packs: Int, val stickers: Int, val editable: Int, val notEditable: Int, val warnings: List<String>)
 
-    data class Sticker(val image: File, val sound: File?, val title: String?, val filler: Boolean)
+    /** What a backup made now takes: the packs, and what the videos for editing [editable] stickers add. */
+    data class BackupSizes(val bytes: Long, val projectsBytes: Long, val editable: Int)
+
+    /** An edit project in an opened file: its media passed the checks, [settings] is still as the file has it. */
+    data class Project(val settings: JSONObject, val seconds: Double?)
+
+    data class Sticker(val image: File, val sound: File?, val title: String?, val filler: Boolean, val project: Project? = null)
 
     data class Pack(
         val index: Int,
@@ -32,7 +40,13 @@ object PackFileCore {
         /** Restoring: this pack is in the app already. */
         val exists: Boolean,
         val stickers: List<Sticker>,
-    )
+        /** Stickers of the pack in the app now that can be edited. */
+        val editableHere: Int = 0,
+    ) {
+        private val real get() = stickers.filter { !it.filler }
+        val editable get() = real.count { it.project != null }
+        val notEditable get() = real.count { it.project == null }
+    }
 
     /** A checked and unpacked file, not imported yet. */
     data class Opened(
@@ -59,13 +73,20 @@ object PackFileCore {
     private fun JSONArray.strings() = List(length()) { getString(it) }
 
     private fun exported(o: JSONObject) =
-        Exported(o.getLong("bytes"), o.getInt("packs"), o.getInt("stickers"), o.getJSONArray("warnings").strings())
+        Exported(o.getLong("bytes"), o.getInt("packs"), o.getInt("stickers"), o.getInt("editable"), o.getInt("not_editable"), o.getJSONArray("warnings").strings())
 
     fun exportPack(root: String, pack: String, out: File, token: Long): Exported =
         exported(call("pack_file_export", args(root, token).put("pack", pack).put("out", out.absolutePath)))
 
-    fun backup(root: String, out: File, token: Long): Exported =
-        exported(call("pack_file_backup", args(root, token).put("out", out.absolutePath)))
+    /** [projects]: also the stored videos and photos that editing the stickers needs. */
+    fun backup(root: String, out: File, projects: Boolean, token: Long): Exported =
+        exported(call("pack_file_backup", args(root, token).put("out", out.absolutePath).put("projects", projects)))
+
+    fun backupSizes(root: String): BackupSizes =
+        call("pack_file_backup_sizes", args(root)).let { BackupSizes(it.getLong("bytes"), it.getLong("projects_bytes"), it.getInt("editable")) }
+
+    /** The biggest a file starting with [head] can be; throws [Refused] when it isn't one of ours. */
+    fun sizeLimit(head: File): Long = call("pack_file_size_limit", JSONObject().put("path", head.absolutePath)).getLong("max_bytes")
 
     /** Checks [file] and unpacks it into [staging] (must not exist yet). Imports nothing. */
     fun open(root: String, file: File, staging: File, token: Long): Opened {
@@ -94,16 +115,25 @@ object PackFileCore {
                     if (x.isNull("sound")) null else File(x.getString("sound")),
                     if (x.isNull("title")) null else x.getString("title"),
                     x.getBoolean("filler"),
+                    x.optJSONObject("project")?.let { p ->
+                        Project(p.getJSONObject("settings"), if (p.isNull("seconds")) null else p.getDouble("seconds"))
+                    },
                 )
             },
+            o.getInt("editable_here"),
         )
     }
 
-    /** Puts the chosen packs into the store, all or nothing. Throws [CoreException] with the reason. */
-    fun commit(root: String, staging: File, select: Collection<Int>, replace: Boolean): Committed {
+    /**
+     * Puts the chosen packs into the store, all or nothing. Throws [CoreException] with the reason.
+     * The stickers' edit settings are stored as they are in [opened], so clean them first.
+     */
+    fun commit(root: String, staging: File, opened: Opened, select: Collection<Int>, replace: Boolean): Committed {
+        val settings = JSONObject()
+        for (p in opened.packs) p.stickers.forEachIndexed { i, s -> s.project?.let { settings.put("${p.index}/$i", it.settings) } }
         val o = call(
             "pack_file_commit",
-            args(root).put("staging", staging.absolutePath).put("select", JSONArray(select)).put("replace", replace),
+            args(root).put("staging", staging.absolutePath).put("select", JSONArray(select)).put("replace", replace).put("settings", settings),
         )
         return Committed(o.getInt("added"), o.getInt("replaced"), o.getInt("skipped"))
     }

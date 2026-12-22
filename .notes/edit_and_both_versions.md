@@ -59,7 +59,8 @@ flowchart LR
 ```
 
 `Store::edit` is the same transaction without files of its own, so everything that changes packs
-(also pack import with *replace*) releases sources the same way.
+(also pack import with *replace*) releases sources the same way. A restore brings its sources in
+under the same lock, before `packs.json` is written, so the sweep can't take them.
 
 `replace_sticker` keeps the position, writes new file names, remakes the fillers and bumps
 `image_data_version`. Into another pack (Animated ↔ Still, since a pack is one kind) the sticker
@@ -128,4 +129,7 @@ Stickers without a stored value had the border, so they keep it when edited.
   reads edit lists differently could be off by 2–3 frames when re-editing. Not checked on a phone.
 - Clip matching reads the first 15 minutes of a video. For a link over 2 minutes the part picker comes
   first, so only the picked part is searched.
-- Backups don't carry edit projects: restored stickers count as made before this feature.
+- Backups carry edit projects only with **Include videos for editing** on
+  ([pack_backup_and_sharing.md](pack_backup_and_sharing.md)); without it, and in shared packs, stickers count as
+  made before this feature. A new kind of source file needs a `Role` in `pack_projects.rs`, and a new
+  settings version an update of `PackFileLogic.cleanSettings`, or backups leave those projects out.
