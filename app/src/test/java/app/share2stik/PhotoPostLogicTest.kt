@@ -70,4 +70,12 @@ class PhotoPostLogicTest {
         assertEquals("Instagram photos", BatchPlan.nameFromAuthor(null))
         assertTrue(BatchPlan.newPackName("x".repeat(200), 11).length <= 60)
     }
+
+    @Test
+    fun aSlidesTileSaysWhatWasChosenForIt() {
+        val text = app.share2stik.media.Caption(listOf(app.share2stik.media.TextLayer("Hi")))
+        assertEquals(null, app.share2stik.ui.SlideLook().label())
+        assertEquals(null, app.share2stik.ui.SlideLook(caption = app.share2stik.media.Caption().plusLayer()).label())
+        assertEquals("16:9 · Text · Cut", app.share2stik.ui.SlideLook(app.share2stik.media.Crop(app.share2stik.media.Aspect.WIDE), text, true).label())
+    }
 }

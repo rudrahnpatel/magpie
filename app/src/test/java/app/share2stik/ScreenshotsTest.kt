@@ -41,6 +41,9 @@ import app.share2stik.ui.PackFileViewModel
 import app.share2stik.ui.PhotoSound
 import app.share2stik.ui.PhotoSoundViewModel
 import app.share2stik.ui.PhotoState
+import app.share2stik.ui.PostSlideUi
+import app.share2stik.ui.PostUi
+import app.share2stik.ui.SlideLook
 import app.share2stik.ui.ReplayState
 import app.share2stik.ui.SectionRequest
 import kotlinx.coroutines.CompletableDeferred
@@ -187,6 +190,13 @@ class ScreenshotsTest {
         val wide = StickerImage.compose(ph, Crop(Aspect.WIDE), VideoSize(900, 1200), false)
         flow<PhotoState?>(pvm, "_state").value = s.copy(crop = Crop(Aspect.WIDE), preview = wide, caption = Caption(listOf(TextLayer("Me after one", y = 0.12f), TextLayer("sticker app", 0.3f, 0.6f, 44f))))
         if (click("Text")) { shot("photo-text"); click("Crop") }
+        val two = Caption(listOf(TextLayer("Hello")))
+        val post = PostUi(author = "someone", carousel = true, slides = List(5) { PostSlideUi(it, FakeArt.scene(320, 320, it), File(app.cacheDir, "sl$it")) }, selected = setOf(0, 1, 2, 4),
+            looks = mapOf(1 to SlideLook(Crop(Aspect.WIDE), two, true), 2 to SlideLook(caption = two)))
+        flow<PhotoState?>(pvm, "_state").value = s.copy(photo = null, preview = null, post = post)
+        shot("batch"); if (scroll(3000f)) shot("batch-end")
+        flow<PhotoState?>(pvm, "_state").value = s.copy(preview = FakeArt.sticker(2), removeBg = true, caption = two, post = post.copy(editing = 1))
+        shot("batch-slide")
         flow<PhotoState?>(pvm, "_state").value = s.copy(preview = FakeArt.sticker(2), removeBg = true)
         if (scroll(500f)) shot("photo-cutout")
         scroll(-3000f)

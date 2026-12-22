@@ -69,6 +69,13 @@ sealed interface PhotoSound {
     ) : PhotoSound
 }
 
+/** What was chosen for one slide of a carousel. */
+data class SlideLook(val crop: Crop = Crop(), val caption: Caption = Caption(), val removeBg: Boolean = false) {
+    /** What differs from the default, for the slide's tile; null = nothing. */
+    fun label(): String? = listOfNotNull(crop.aspect.label.takeIf { crop != Crop() }, "Text".takeIf { !caption.clean().isEmpty }, "Cut".takeIf { removeBg })
+        .joinToString(" · ").ifEmpty { null }
+}
+
 /** One slide of an Instagram photo post. [file] null until downloaded. */
 data class PostSlideUi(val index: Int, val thumb: Bitmap?, val file: File?)
 
@@ -85,8 +92,8 @@ data class PostUi(
     val slides: List<PostSlideUi> = emptyList(),
     val videoSlides: Int = 0,
     val selected: Set<Int> = emptySet(),
-    val crops: Map<Int, Crop> = emptyMap(),
-    /** The slide whose crop box is open (carousel only). */
+    val looks: Map<Int, SlideLook> = emptyMap(),
+    /** The slide being changed (carousel only); its look is then in [PhotoState] itself. */
     val editing: Int? = null,
     /** The song yt-dlp named for the post, if any ("artist title"). */
     val songGuess: String? = null,
@@ -110,9 +117,9 @@ data class PhotoState(
     val edit: EditTarget? = null,
     /** White border around the picture; one choice for a whole batch. */
     val outline: Boolean = Prefs.outline.value,
-    /** As typed; cleaned where it's drawn or stored. A single picture's only, never a batch's. */
+    /** As typed; cleaned where it's drawn or stored. */
     val caption: Caption = Caption(),
-    /** Cut the subject out; it then has its own outline. A single picture's only. */
+    /** Cut the subject out; it then has its own outline. */
     val removeBg: Boolean = false,
     val cutting: Boolean = false,
     /** Why the preview kept its background, else null. */
@@ -182,7 +189,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         val post = s.post
         _state.value = s.copy(
             crop = c,
-            post = if (post?.editing != null) post.copy(crops = post.crops + (post.editing to c)) else post,
+            post = if (post?.editing != null) post.copy(looks = post.looks + (post.editing to SlideLook(c, s.caption, s.removeBg))) else post,
         )
         updatePreview()
     }
@@ -551,9 +558,9 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
     fun editSlide(index: Int) {
         val s = _state.value ?: return
         val file = postFiles[index] ?: return
-        val crop = s.post?.crops?.get(index) ?: Crop()
+        val look = s.post?.looks?.get(index) ?: SlideLook()
         updatePost { it.copy(editing = index) }
-        _state.update { it?.copy(photo = null, preview = null, crop = crop, photoError = null) }
+        _state.update { it?.copy(photo = null, preview = null, crop = look.crop, caption = look.caption, removeBg = look.removeBg, cutting = false, cutNote = null, photoError = null) }
         viewModelScope.launch {
             try {
                 val bmp = PhotoImport.load(ctx, android.net.Uri.fromFile(file))
@@ -569,12 +576,20 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Back from a slide's crop box to the grid; the crop stays. */
+    /** Remove background for every ticked slide, or for none of them. */
+    fun setRemoveBgAll(on: Boolean) = updatePost { p ->
+        p.copy(looks = p.looks + p.selected.associateWith { (p.looks[it] ?: SlideLook()).copy(removeBg = on) })
+    }
+
+    /** Back from a slide to the grid; what was chosen for it stays. */
     fun doneEditing() {
         val s = _state.value ?: return
         val i = s.post?.editing ?: return
         previewJob?.cancel()
-        _state.value = s.copy(post = s.post.copy(editing = null, crops = s.post.crops + (i to s.crop)), photo = null, preview = null, photoError = null)
+        _state.value = s.copy(
+            post = s.post.copy(editing = null, looks = s.post.looks + (i to SlideLook(s.crop, s.caption, s.removeBg))),
+            photo = null, preview = null, photoError = null, crop = Crop(), caption = Caption(), removeBg = false, cutting = false, cutNote = null,
+        )
     }
 
     /** The "Add the post's song to all" switch. Turning it on with a known song starts the lookup. */
@@ -748,6 +763,8 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
         log.add("job", "batch: ${picks.size} stickers in ${chunks.size} pack(s) $chunks, sound ${snd != null}")
         viewModelScope.launch {
             var saved = 0
+            /** Slides that should have been cut out and weren't. */
+            var kept = 0
             var last: Core.AddResult? = null
             var lastPack: String? = null
             var failure: String? = null
@@ -784,11 +801,14 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it?.copy(savingStage = "Making sticker $next of ${picks.size}…") }
                         val dir = File(work, "s$next").apply { mkdirs() }
                         val photo = PhotoImport.load(ctx, android.net.Uri.fromFile(slide.file!!))
-                        val crop = post.crops[slide.index] ?: Crop()
-                        val sz = VideoSize(photo.width, photo.height)
+                        val look = post.looks[slide.index] ?: SlideLook()
+                        val crop = look.crop
                         val image = File(dir, "sticker.webp")
                         val tray = File(dir, "tray.png")
-                        val main = withContext(Dispatchers.Default) { StickerImage.compose(photo, crop, sz, s.outline) }
+                        val (bare, cutNote) = picture(photo, s.copy(photo = photo, crop = crop, removeBg = look.removeBg))
+                        val cutout = look.removeBg && cutNote == null
+                        if (cutNote != null) kept++
+                        val main = withContext(Dispatchers.Default) { look.caption.drawOn(bare) }
                         withContext(Dispatchers.IO) {
                             StickerImage.writeWebp(main, image)
                             if (k == 0) StickerImage.writeTray(main, tray)
@@ -807,7 +827,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                         } else emptyList()
                         val title = "${post.author ?: "Instagram"} ${slide.index + 1}"
                         val project = staged?.let {
-                            val settings = photoSettings(it.photos[next - 1], crop, s.outline, snd, it.offset).toJson()
+                            val settings = photoSettings(it.photos[next - 1], crop, s.outline, snd, it.offset).copy(caption = look.caption.clean(), removeBg = cutout).toJson()
                             if (saved == 0) Core.NewProject(settings, sourceDir = projectDir.absolutePath)
                             else sourceId?.let { id -> Core.NewProject(settings, sourceId = id) }
                         }
@@ -823,7 +843,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
                                     emojis = emojis,
                                     variantImagePaths = fillers.map { it.absolutePath },
                                     encode = JSONObject().put("kind", "photo").put("bytes", image.length()).put("crop", crop.toString())
-                                        .put("slide", slide.index).also { e -> snd?.let { e.put("sound_start_s", it.range.start).put("sound_len_s", it.range.length) } },
+                                        .put("slide", slide.index).also { e -> if (cutout) e.put("cutout", true) }.also { e -> snd?.let { e.put("sound_start_s", it.range.start).put("sound_len_s", it.range.length) } },
                                     project = project,
                                 ),
                             )
@@ -859,11 +879,10 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
             log.save(ctx)
             ctx.contentResolver.notifyChange(StickerContentProvider.METADATA_URI, null)
             val where = if (packNames.size > 1) " in ${packNames.size} packs (${packNames.joinToString(", ")})" else ""
-            val note = when {
-                failure != null -> "Saved $saved of ${picks.size}$where. Stopped: $failure"
-                packNames.size > 1 -> "Saved $saved stickers$where."
-                else -> null
-            }
+            val note = listOfNotNull(
+                if (failure != null) "Saved $saved of ${picks.size}$where. Stopped: $failure" else if (packNames.size > 1) "Saved $saved stickers$where." else null,
+                if (kept > 0) "$kept kept ${if (kept == 1) "its" else "their"} background: no clear subject, or the cut-out didn't work." else null,
+            ).joinToString(" ").ifEmpty { null }
             closeNow()
             note?.let(say)
             onSaved(Editor.Saved(pack, r.pack.name, shareCopy, "${post.author ?: "Instagram"} post", r, status), log)

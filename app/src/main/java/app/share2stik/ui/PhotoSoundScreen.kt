@@ -119,10 +119,10 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
     val ready = if (grid) {
         batchN > 0 && post!!.slides.none { it.file == null && it.index in post.selected } && (!post.withSound || s.sound is PhotoSound.Ready)
     } else (s.sound is PhotoSound.Ready || s.silent) && s.photo != null && !s.cutting
-    // Texts go on one sticker, so there are none in a batch.
+    // In a carousel every slide has its own texts.
     var textTab by rememberSaveable(s.jobDir.path) { mutableStateOf(false) }
-    var textChosen by rememberSaveable(s.jobDir.path) { mutableStateOf<Int?>(null) }
-    val texting = textTab && post?.carousel != true && s.photo != null
+    var textChosen by rememberSaveable(s.jobDir.path, post?.editing) { mutableStateOf<Int?>(null) }
+    val texting = textTab && !grid && s.photo != null
     val chosenName = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.pack?.name
 
     MakeLayout(
@@ -160,12 +160,25 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
         },
     ) {
         if (editing) {
-            Quiet("Drag the box to move it, pinch to resize it.")
+            StageSwitch(texting, s.photo != null) { textTab = it }
+            if (texting) TextPanel(s.caption, textChosen, true, { textChosen = it }, pvm::setCaption)
+            else Column(verticalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PreviewTile(s)
+                    Spacer(Modifier.width(12.dp))
+                    Quiet("Drag the box to move it, pinch to resize it.", Modifier.weight(1f))
+                }
+                PhotoLook(s, pvm)
+            }
         } else {
             if (grid) {
                 BatchGrid(s, post!!, pvm)
                 BatchSound(s, post, pvm, vm)
-                TileRow { OutlineTile(s, pvm, Modifier.weight(1f)) }
+                TileRow {
+                    val cut = post.selected.isNotEmpty() && post.selected.all { post.looks[it]?.removeBg == true }
+                    ToggleTile(Icons.Outlined.ContentCut, "Remove background", "On all selected", cut, !s.saving && post.selected.isNotEmpty(), pvm::setRemoveBgAll, Modifier.weight(1f))
+                    if (!cut) OutlineTile(s, pvm, Modifier.weight(1f))
+                }
             } else {
                 StageSwitch(texting, s.photo != null && !s.saving) { textTab = it }
                 if (texting) {
@@ -177,12 +190,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 // The sticker as it will look, then its border and a way to swap the photo.
                 Column(verticalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
                     StickerPreview(s)
-                    TileRow {
-                        ToggleTile(Icons.Outlined.ContentCut, "Remove background", "Cuts out the subject", s.removeBg, !s.saving, pvm::setRemoveBg, Modifier.weight(1f))
-                        // A cut-out always has its own outline.
-                        if (!s.removeBg) OutlineTile(s, pvm, Modifier.weight(1f))
-                    }
-                    if (s.removeBg) CutNote(s)
+                    PhotoLook(s, pvm)
                     SideButton(
                         "Change photo", { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         Modifier.fillMaxWidth(), enabled = !s.saving, icon = Icons.Outlined.PhotoLibrary,
@@ -226,20 +234,37 @@ private fun PhotoStage(s: PhotoState, pvm: PhotoSoundViewModel) {
 private fun StickerPreview(s: PhotoState) {
     val silent = s.silent
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(72.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            contentAlignment = Alignment.Center,
-        ) {
-            val p = s.preview
-            if (p != null) Captioned(p, s.caption, Modifier.fillMaxSize().padding(4.dp))
-            if (s.photo != null && (p == null || s.cutting)) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-        }
+        PreviewTile(s)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (silent) "Still sticker, no sound" else "Still sticker with sound", style = MaterialTheme.typography.titleSmall)
             Quiet(if (silent) "It goes out as a normal sticker. Add a sound if you want one." else "Goes into a still pack. Tap it to hear the sound.")
         }
     }
+}
+
+/** The sticker as it will be, small. */
+@Composable
+private fun PreviewTile(s: PhotoState) {
+    Box(
+        Modifier.size(72.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        contentAlignment = Alignment.Center,
+    ) {
+        val p = s.preview
+        if (p != null) Captioned(p, s.caption, Modifier.fillMaxSize().padding(4.dp))
+        if (s.photo != null && (p == null || s.cutting)) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+    }
+}
+
+/** Background and border of one picture. */
+@Composable
+private fun PhotoLook(s: PhotoState, pvm: PhotoSoundViewModel) {
+    TileRow {
+        ToggleTile(Icons.Outlined.ContentCut, "Remove background", "Cuts out the subject", s.removeBg, !s.saving, pvm::setRemoveBg, Modifier.weight(1f))
+        // A cut-out always has its own outline.
+        if (!s.removeBg) OutlineTile(s, pvm, Modifier.weight(1f))
+    }
+    if (s.removeBg) CutNote(s)
 }
 
 @Composable
@@ -441,7 +466,7 @@ private fun BatchGrid(s: PhotoState, post: PostUi, pvm: PhotoSoundViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 GroupName("${post.selected.size} selected")
-                Quiet(post.loading ?: "Tap a picture to crop it. Default: centre square.")
+                Quiet(post.loading ?: "Tap a picture to crop it, add text or cut it out.")
             }
             val allOn = ready.isNotEmpty() && ready.all { it.index in post.selected }
             TextButton(onClick = { pvm.selectAllSlides(!allOn) }, enabled = ready.isNotEmpty() && !s.saving) { Text(if (allOn) "Select none" else "Select all") }
@@ -472,9 +497,9 @@ private fun BatchGrid(s: PhotoState, post: PostUi, pvm: PhotoSoundViewModel) {
                             checked = on, onCheckedChange = { pvm.toggleSlide(sl.index) }, enabled = sl.file != null && !s.saving,
                             modifier = Modifier.align(Alignment.TopStart).semantics { contentDescription = "Use slide ${sl.index + 1}" },
                         )
-                        if (post.crops.containsKey(sl.index)) {
+                        post.looks[sl.index]?.label()?.let { label ->
                             Text(
-                                post.crops[sl.index]!!.aspect.label,
+                                label,
                                 Modifier.align(Alignment.BottomEnd).padding(4.dp).clip(MaterialTheme.shapes.extraSmall)
                                     .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f)).padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface,
