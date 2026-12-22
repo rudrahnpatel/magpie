@@ -10,6 +10,7 @@ pub mod edits;
 pub mod links;
 pub mod pack_file;
 pub mod photo_post;
+pub mod replay;
 pub mod section;
 pub mod sound_match;
 pub mod store;
@@ -124,6 +125,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
             to_value(validate::check_tray_png(&b)?)
         }
+        m if m.starts_with("replay_") => replay::dispatch(m, args),
         m if m.starts_with("pack_file_") => pack_file::dispatch(m, args),
         _ => {
             let root: String = arg(args, "root")?;
