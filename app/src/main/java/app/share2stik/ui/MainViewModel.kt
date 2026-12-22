@@ -427,7 +427,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         motionStop = edit.old.fps?.let { EditSettings(fps = it).motionStop } ?: ready.motionStop,
                         autoMotion = ready.autoMotion && edit.old.fps == null,
                         outline = if (edit.cutout) ready.outline else true, // every normal sticker had it then
-                        editNote = oldClipNote(made != null, (match?.score ?: 0.0) >= 0.5, edit.old.crop != null),
+                        editNote = oldClipNote(made != null, (match?.score ?: 0.0) >= 0.5, edit.old.crop != null, media.section != null),
                     )
                 }
                 if (size != null) {
@@ -1043,6 +1043,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 sourceUrl = s.media.sourceUrl,
                                 variantImagePaths = if (i == made.lastIndex) variants.map { it.absolutePath } else emptyList(),
                                 encode = m.encode,
+                                emojis = if (beside) edit?.emojis.orEmpty() else emptyList(),
                                 after = edit?.stickerId?.takeIf { beside },
                                 project = when {
                                     sourceId != null -> Core.NewProject(settings, sourceId = sourceId)

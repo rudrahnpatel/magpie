@@ -126,5 +126,6 @@ Stickers without a stored value had the border, so they keep it when edited.
 - Photo stickers have no Remove background, so no one-tap change either.
 - In a copied source the picture starts up to a few frames after the sound (B-frames); a player that
   reads edit lists differently could be off by 2–3 frames when re-editing. Not checked on a phone.
-- Clip matching reads the first 15 minutes of a video.
+- Clip matching reads the first 15 minutes of a video. For a link over 2 minutes the part picker comes
+  first, so only the picked part is searched.
 - Backups don't carry edit projects: restored stickers count as made before this feature.

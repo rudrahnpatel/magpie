@@ -115,6 +115,7 @@ class EditLogicTest {
         assertTrue(oldClipNote(true, true, true).contains("old crop back"))
         assertTrue(oldClipNote(false, true, false).contains("repeats"))
         assertTrue(oldClipNote(false, false, false).contains("wasn't found"))
+        assertTrue(oldClipNote(false, false, true, part = true).contains("part you picked"))
     }
 
     /** Imported and restored stickers come without a project, some without a link or a record. */

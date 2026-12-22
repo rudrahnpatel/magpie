@@ -27,6 +27,8 @@ data class EditTarget(
     /** The stored sound: used again as it is while the clip's range stays the same. */
     val sound: File?,
     val durationS: Double,
+    /** Kept by a version added next to it (a replaced sticker keeps its own). */
+    val emojis: List<String>,
     /** What a sticker without [settings] still tells. */
     val old: OldMake,
 ) {
@@ -41,7 +43,7 @@ data class EditTarget(
                 p.identifier, p.name, s.id, p.animated, s.title, s.sourceUrl, fillers,
                 mustStay = p.addedToWhatsApp && left < Core.limits.stickersMin,
                 sourceId = project?.source, settings = project?.let { EditSettings.fromJson(it.settings) },
-                cutout = s.cutout, sound = sound, durationS = s.durationMs / 1000.0, old = OldMake.of(s.encode),
+                cutout = s.cutout, sound = sound, durationS = s.durationMs / 1000.0, emojis = s.emojis, old = OldMake.of(s.encode),
             )
         }
     }
@@ -83,11 +85,15 @@ fun editWay(hasProject: Boolean, sourceUrl: String?, madeAs: String?): EditWay =
 
 fun Core.Sticker.editWay(): EditWay = editWay(project != null, sourceUrl, madeAs)
 
-/** What the editor says about a sticker reopened without its project. [crop]: the old crop was known. */
-fun oldClipNote(found: Boolean, inVideo: Boolean, crop: Boolean): String = when {
+/**
+ * What the editor says about a sticker reopened without its project. [crop]: the old crop was known;
+ * [part]: only a picked part of a long video was searched.
+ */
+fun oldClipNote(found: Boolean, inVideo: Boolean, crop: Boolean, part: Boolean = false): String = when {
     found && crop -> "Found the old clip by its sound, and put the old crop back."
     found -> "Found the old clip by its sound. The old crop wasn't saved, so set it again."
     else -> (if (inVideo) "The sticker's sound repeats in this video, so the old clip couldn't be told apart: set it again."
+        else if (part) "The sticker's sound isn't in the part you picked: set the clip again, or go back and pick another part."
         else "The sticker's sound wasn't found in this video: check it's the right one, and set the clip again.") +
         if (crop) " The old crop is back." else " The old crop wasn't saved either."
 }
