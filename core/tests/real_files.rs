@@ -87,14 +87,16 @@ fn picture_fills_the_canvas() {
 /// alone as frame 0: a flat white silhouette, which WhatsApp shows as the still sticker.
 #[test]
 fn cutout_white_silhouette_first_frame_is_rejected() {
-    let e = validate::check_animated_sticker(&fixture("real_cutout_white_first.webp")).unwrap_err();
+    let e = validate::check_new_animated_sticker(&fixture("real_cutout_white_first.webp")).unwrap_err();
     assert!(e.contains("first frame is a flat silhouette"), "{e}");
+    // Stored packs are checked structurally only: an existing pack never turns "not ready".
+    validate::check_animated_sticker(&fixture("real_cutout_white_first.webp")).unwrap();
 }
 
 /// Same graph with `fps=25:start_time=0` on the picture: frame 0 is the real picture.
 #[test]
 fn cutout_with_aligned_streams_passes() {
-    validate::check_animated_sticker(&fixture("real_cutout_ok.webp")).unwrap();
+    validate::check_new_animated_sticker(&fixture("real_cutout_ok.webp")).unwrap();
 }
 
 /// Ordinary stickers (ffmpeg, phone-made, padded 16:9 and 1:1) keep passing the first-frame check.

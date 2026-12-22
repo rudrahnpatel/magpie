@@ -34,7 +34,12 @@ in remove_background.md require). `setpts=PTS-STARTPTS` would also work but shif
 by up to a frame against the masks.
 
 ### Guard
-`validate::check_animated_sticker` now also runs `check_first_frame_content`: it decodes the
+`validate::check_new_animated_sticker` (= `check_animated_sticker` + `check_first_frame_content`)
+runs where a file is made or accepted: the post-encode `check_sticker` JNI call,
+`encode_anim_webp`, and `Store::add_sticker` (`check_new_sticker`). Stored packs
+(`pack_status`, every Library listing) stay structural only, so a pack already in WhatsApp
+never turns "not ready" under the newer rule and listing decodes nothing. The content check
+decodes the
 first 7 canvases (libwebp `WebPAnimDecoder`) and rejects a file whose frame 0 is ≥ 90 % one
 colour (4 bits per channel) over its opaque pixels, **shaped like a subject** (opaque count
 < 97 % of its bounding box), while some later frame is < 60 % one colour. A clip that opens
@@ -49,8 +54,10 @@ silently. Fixtures: `core/tests/fixtures/real_cutout_white_first.webp` (bug) and
 ### What / how
 `ui/CropOverlay.kt` (moved out of EditorScreen; used by the video editor, Photo + sound and
 the carousel's per-slide crop) has one `awaitEachGesture` loop:
-- touch down → `CropDrag.hit` picks a corner (48 dp square, shrinking on a small box so its
-  middle stays grabbable), an edge's middle part (40 dp band), or nothing (= move);
+- touch down → `CropDrag.hit` picks a corner (a square reaching 40 dp each way from the corner,
+  so even a box flush with the picture's edge, as Full or 1:1 on a portrait video, has a full
+  40 × 40 dp area on screen; capped at a third of a small box so its middle stays grabbable),
+  an edge's middle part (28 dp each side of the line), or nothing (= move);
 - past the touch slop, a handle drag calls `CropDrag.drag(startCrop, …, totalTravel)`
   (absolute from the start, so clamping never accumulates drift); a move pans as before;
 - a second finger switches the gesture to pinch/pan for the rest of it;
@@ -91,12 +98,15 @@ but is untested in WhatsApp and could be trimmed and rejected, so it wasn't used
   carries the publisher along for non-custom packs; `set_pack_publisher` sets/clears an
   override. New JNI methods: `set_pack_publisher`, `set_default_publisher`, `default_publisher`.
 - Other WhatsApp-visible strings were checked: pack names default to "My sounds N", the tray icon
-  is drawn from a sticker, accessibility text is "Sound sticker: <title>". None carry the app
+  is `StickerImage.writeTray` of the first sticker's bitmap, accessibility text is "Sound sticker: <title>". None carry the app
   name. The app's own label ("share2stik") still shows where WhatsApp names the source app;
   that is the app name, not pack data.
 - Package id and provider authority are unchanged.
 
 ## Untested on a device
+- The repro used synthetic footage (testsrc2 + a round moving mask), not a person clip; the
+  buggy sticker's own job log was already rotated out, so its exact `-ss` is not confirmed.
+- Stickers made before the fix keep their white frame 0; they have to be made again.
 - The fixed cut-out graph on the phone's ffmpeg (same filter, `start_time` exists since 4.x).
 - Corner/edge dragging feel, touch areas and scroll interplay on the phone.
 - WhatsApp refreshing the publisher of already-added packs after the version bump.

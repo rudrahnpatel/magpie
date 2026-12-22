@@ -351,7 +351,7 @@ impl Store {
             .ok_or(format!("no pack {pack_id}"))?;
         // Check files before taking the lock: reading them can be slow.
         let image = fs::read(&s.image_path).map_err(|e| format!("cannot read sticker image: {e}"))?;
-        validate::check_sticker(&image, animated)?;
+        validate::check_new_sticker(&image, animated)?;
         let has_sound = !s.sound_path.is_empty();
         let (sound_ms, sound_warning) = if has_sound {
             let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
@@ -365,7 +365,7 @@ impl Store {
         validate::check_emojis(&emojis)?;
         let mut variant_images = Vec::new();
         for p in &s.variant_image_paths {
-            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_sticker(&b, animated)) {
+            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_new_sticker(&b, animated)) {
                 Ok(()) => variant_images.push(p.clone()),
                 Err(e) => warnings.push(format!("skipped a variant image: {e}")),
             }
@@ -1002,9 +1002,9 @@ mod hardening_tests {
         let p = store.rename_pack(&p.identifier, "Jetha").unwrap();
         assert_eq!(p.publisher, "Jetha");
         // Settings name: every following pack switches and is bumped so WhatsApp refetches it.
-        assert_eq!(store.set_default_publisher("  Rudra\n ").unwrap(), "Rudra");
+        assert_eq!(store.set_default_publisher("  Sticker\n maker ").unwrap(), "Sticker maker");
         let q = &store.read().unwrap().packs[0];
-        assert_eq!(q.publisher, "Rudra");
+        assert_eq!(q.publisher, "Sticker maker");
         assert!(q.image_data_version > v0 + 1);
         // A pack's own publisher wins over Settings, and survives a Settings change.
         let own = store.set_pack_publisher(&p.identifier, "Gokuldham").unwrap();

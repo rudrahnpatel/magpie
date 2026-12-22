@@ -88,15 +88,18 @@ object CropDrag {
 
     /**
      * Which handle a touch at ([x], [y]) holds on a box ([l], [t], [r], [b]), all in screen px:
-     * the nearest corner within [corner] px, else an edge's middle part within [edge] px, else null
-     * (a drag that moves the box). The touch areas shrink on a small box so its middle can
-     * still be grabbed to move it.
+     * the nearest corner whose square of half-size [corner] px holds the touch, else an edge's
+     * middle part within [edge] px, else null (a drag that moves the box). Squares, not circles:
+     * when the box is flush with the picture's edge (Full, or 1:1 on a portrait video) only the
+     * inner part of the area is on screen, and a square keeps all of [corner] x [corner] of it.
+     * The areas shrink on a small box so its middle can still be grabbed to move it.
      */
     fun hit(l: Float, t: Float, r: Float, b: Float, x: Float, y: Float, corner: Float, edge: Float): Handle? {
         val small = min(r - l, b - t)
         val cr = min(corner, small / 3)
         val corners = listOf(Handle.TOP_LEFT to (l to t), Handle.TOP_RIGHT to (r to t), Handle.BOTTOM_LEFT to (l to b), Handle.BOTTOM_RIGHT to (r to b))
-        corners.map { (hd, p) -> hd to hypot(x - p.first, y - p.second) }.filter { it.second <= cr }.minByOrNull { it.second }?.let { return it.first }
+        corners.filter { (_, p) -> abs(x - p.first) <= cr && abs(y - p.second) <= cr }
+            .minByOrNull { (_, p) -> hypot(x - p.first, y - p.second) }?.let { return it.first }
         val er = min(edge, small / 4)
         val inX = x > l + cr && x < r - cr
         val inY = y > t + cr && y < b - cr

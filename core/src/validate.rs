@@ -212,8 +212,25 @@ pub fn check_animated_sticker(b: &[u8]) -> Result<AnimInfo, String> {
             f.width, f.height, f.x, f.y
         ));
     }
+    Ok(a)
+}
+
+/// [check_animated_sticker] plus [check_first_frame_content]: for files being made or added.
+/// Stored packs are only checked structurally ([check_sticker]), so a pack already in WhatsApp
+/// never turns "not ready" under a newer content rule, and listing packs decodes nothing.
+pub fn check_new_animated_sticker(b: &[u8]) -> Result<AnimInfo, String> {
+    let a = check_animated_sticker(b)?;
     check_first_frame_content(b)?;
     Ok(a)
+}
+
+/// [check_sticker] for a file being made or added (animated: also the first-frame content check).
+pub fn check_new_sticker(b: &[u8], animated: bool) -> Result<(), String> {
+    if animated {
+        check_new_animated_sticker(b).map(|_| ())
+    } else {
+        check_static_sticker(b).map(|_| ())
+    }
 }
 
 /// Frames looked at after the first one by [check_first_frame_content].
@@ -665,6 +682,7 @@ mod fuzz_tests {
         let _ = anim_info(b);
         let _ = check_static_sticker(b);
         let _ = check_animated_sticker(b);
+        let _ = check_new_animated_sticker(b);
         let _ = check_tray_png(b);
         let _ = check_opus(b, 10_000);
         let _ = check_opus(b, 0);

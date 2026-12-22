@@ -40,8 +40,10 @@ internal fun CropOverlay(crop: Crop, video: VideoSize, onChange: (Crop) -> Unit,
     val colors = MaterialTheme.colorScheme
     Canvas(
         modifier.pointerInput(video) {
-            val cornerR = 24.dp.toPx() // 48 dp touch square around each corner
-            val edgeR = 20.dp.toPx()
+            // Corner squares reach 40 dp into the box (80 dp across when there is room outside), so
+            // a box flush with the picture's edge still has a full 40 x 40 dp grab area.
+            val cornerR = 40.dp.toPx()
+            val edgeR = 28.dp.toPx()
             val slop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)

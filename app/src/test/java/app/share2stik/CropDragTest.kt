@@ -100,6 +100,10 @@ class CropDragTest {
         assertEquals(Handle.TOP, hit(250f, 105f))
         assertEquals(Handle.LEFT, hit(85f, 250f))
         assertNull(hit(250f, 250f)) // the middle moves
+        // Box flush with the picture (Full): a touch 20 px in from the corner on both axes still
+        // holds it with square areas (a 24 px circle would miss at 28 px).
+        assertEquals(Handle.TOP_LEFT, CropDrag.hit(0f, 0f, 300f, 500f, 20f, 20f, 24f, 20f))
+        assertEquals(Handle.BOTTOM_RIGHT, CropDrag.hit(0f, 0f, 300f, 500f, 278f, 478f, 24f, 20f))
         // A tiny box still has a middle to grab.
         assertNull(CropDrag.hit(0f, 0f, 60f, 60f, 30f, 30f, 24f, 20f))
     }

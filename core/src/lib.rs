@@ -83,7 +83,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         "check_sticker" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;
             if opt::<bool>(args, "animated")?.unwrap_or(false) {
-                to_value(validate::check_animated_sticker(&b)?)
+                to_value(validate::check_new_animated_sticker(&b)?)
             } else {
                 to_value(validate::check_static_sticker(&b)?)
             }
@@ -101,7 +101,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let out = anim_webp::encode_file(&a)?;
             let bytes = std::fs::read(&a.out_path).map_err(|e| e.to_string())?;
             let check = if a.w == validate::STICKER_SIDE as usize && a.h == validate::STICKER_SIDE as usize {
-                to_value(validate::check_animated_sticker(&bytes)?)?
+                to_value(validate::check_new_animated_sticker(&bytes)?)?
             } else {
                 to_value(validate::anim_info(&bytes)?)?
             };
