@@ -9,7 +9,8 @@
   smoothest fps whose fitted quality meets that fps's floor (q50 above 16 fps, q40 above 9). The result shows under the preview
   ("12 fps · detail 384 · q45 · 402 KB ✓") and is stored per sticker (`encode` in packs.json).
   All five stops are encoded in the background, so moving the slider swaps instantly.
-- **Crop box** on the video: drag, pinch, dimmed outside, shape chips 1:1 · 16:9 · 4:3 · 3:4 ·
+- **Crop box** on the video: drag, pinch, corner/edge handles (see
+  [crop_handles_publisher_first_frame.md](crop_handles_publisher_first_frame.md)), dimmed outside, shape chips 1:1 · 16:9 · 4:3 · 3:4 ·
   Full. The crop always **fills** the sticker on its long axis (1:1 = 512×512, 16:9 = 512×288);
   only the short axis gets a transparent letterbox. The outline and rounded corners go around
   the picture. Applies to animated and still.

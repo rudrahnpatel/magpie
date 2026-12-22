@@ -12,7 +12,7 @@ looping **animated sticker** with the clip's sound (or a still one).
    file, or pick one from the gallery with the video button).
 2. It **downloads** the video with yt-dlp at SD quality (720p at most), showing real progress
    (percent, size, speed, ETA), and opens the **editor**:
-   - the video, large, with a **crop box** (drag to move, pinch to resize; outside is dimmed) and
+   - the video, large, with a **crop box** (drag a corner or edge to resize, drag inside to move, pinch to resize; a ratio chip keeps its ratio, Full resizes freely; outside is dimmed, thirds grid while held) and
      shape chips **1:1 · 16:9 · 4:3 · 3:4 · Full**. Non-square crops sit centred on WhatsApp's
      512×512 canvas with a transparent letterbox; the white outline and rounded corners go
      around the picture itself;
@@ -53,7 +53,7 @@ looping **animated sticker** with the clip's sound (or a still one).
    - After a pack is in WhatsApp, new stickers show **Update in WhatsApp**.
 6. **Share as audio** sends just the clip as an audio file, no pack needed.
 7. The **library** lists packs (marked Animated or Still) and stickers: tap to play,
-   long-press to delete, rename/delete packs.
+   long-press to delete, edit (name and publisher) or delete packs.
 
 ## Instagram photo posts
 
@@ -100,6 +100,9 @@ The gear on the main screen opens Settings:
 - **Force IPv4** (on by default): yt-dlp runs with `-4`. On some networks the phone has an IPv6
   address but no working IPv6 route: Instagram and YouTube then hang for minutes. With IPv4 a
   reel resolves in a few seconds.
+- **Publisher name**: what WhatsApp shows under each pack's name. Empty (default): each pack
+  shows its own name there, never the app's name. A pack can have its own publisher in the
+  Library (*Edit pack*). Changing either makes WhatsApp refetch the pack.
 - **Animated stickers: Smooth ↔ Sharp**: where the editor's slider starts.
 - **yt-dlp**: the version in use and when it was last checked, plus **Update now**. yt-dlp
   updates itself on first launch and then at most once a day, in the background; the first
