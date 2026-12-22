@@ -57,6 +57,9 @@ region), so a different cut-out gets its own size model.
 - Content and outline are always full size; `Rung.detail` only softens the picture (scale down,
   back up), as in the plain encoder. The old branch sized the subject *from* the rung, so a
   low rung physically shrank the sticker.
+- Both inputs start at t = 0 (`fps=…:start_time=0` on the picture). Without it a seek landing
+  just past a frame boundary put the picture one slot late and frame 0 was the white ring
+  alone (see [crop_handles_publisher_first_frame.md](crop_handles_publisher_first_frame.md)).
 - The region is fixed per clip (held in the `Cutout`); probes on shorter pieces only change
   `-start_number`.
 - The blink pixel (alpha 5 − variant on odd frames) is in the cut-out graph too: a still
