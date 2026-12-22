@@ -166,11 +166,11 @@ pub struct Store {
     root: PathBuf,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn new_id(prefix: &str) -> String {
+pub(crate) fn new_id(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
@@ -193,7 +193,7 @@ fn to_base36(mut n: u64) -> String {
 }
 
 /// Moves a file, falling back to copy + delete across filesystems (cache → files dir).
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::rename(from, to).is_ok() {
         return Ok(());
     }
@@ -238,7 +238,7 @@ impl Store {
         fs::rename(&tmp, self.json_path()).map_err(|e| format!("cannot write packs.json: {e}"))
     }
 
-    fn edit<T>(&self, f: impl FnOnce(&mut StoreData) -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn edit<T>(&self, f: impl FnOnce(&mut StoreData) -> Result<T, String>) -> Result<T, String> {
         let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut d = self.load()?;
         let out = f(&mut d)?;
@@ -396,7 +396,7 @@ impl Store {
             if has_sound {
                 move_file(Path::new(&s.sound_path), &dir.join(&sound_file)).map_err(|e| format!("cannot store sound: {e}"))?;
             }
-            if tray_ok && (pack.tray_image_file.is_none() || !dir.join(TRAY_FILE).exists()) {
+            if tray_ok && !pack.tray_image_file.as_ref().is_some_and(|t| dir.join(t).exists()) {
                 if move_file(Path::new(s.tray_path.as_ref().unwrap()), &dir.join(TRAY_FILE)).is_ok() {
                     pack.tray_image_file = Some(TRAY_FILE.into());
                 }
