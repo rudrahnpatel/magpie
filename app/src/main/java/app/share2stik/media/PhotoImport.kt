@@ -33,7 +33,7 @@ object PhotoImport {
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0) throw IllegalArgumentException("This file isn't a picture share2stik can read.")
+        if (bounds.outWidth <= 0) throw IllegalArgumentException("This file isn't a picture Stikah can read.")
         val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_SIDE) }
         val raw = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
             ?: throw IllegalArgumentException("Couldn't open the picture.")

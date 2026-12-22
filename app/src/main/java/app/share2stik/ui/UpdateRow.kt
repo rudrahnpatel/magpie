@@ -35,7 +35,7 @@ fun UpdateSettingsRow() {
             Column(Modifier.weight(1f)) {
                 Text("Check for updates", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "share2stik ${Updater.currentVersionLabel()}" + if (BuildConfig.DEBUG) " · debug build" else "",
+                    "Stikah ${Updater.currentVersionLabel()}" + if (BuildConfig.DEBUG) " · debug build" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

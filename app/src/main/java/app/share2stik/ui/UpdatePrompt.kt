@@ -78,7 +78,7 @@ fun UpdatePrompt() {
             s.offer,
             body = {
                 Text(
-                    if (s.needsPermission) "Allow share2stik to install apps (Install unknown apps), then come back: the update installs from here."
+                    if (s.needsPermission) "Allow Stikah to install apps (Install unknown apps), then come back: the update installs from here."
                     else "Downloaded. Android asks you to confirm the install.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -107,7 +107,7 @@ private fun UpdateDialog(
 ) {
     AlertDialog(
         onDismissRequest = { if (Updater.state.value !is UpdateState.Downloading) Updater.later() },
-        title = { Text("share2stik ${offer.version.let { "${it.major}.${it.minor}.${it.patch}" }} is out") },
+        title = { Text("Stikah ${offer.version.let { "${it.major}.${it.minor}.${it.patch}" }} is out") },
         text = body,
         confirmButton = confirm,
         dismissButton = dismiss,

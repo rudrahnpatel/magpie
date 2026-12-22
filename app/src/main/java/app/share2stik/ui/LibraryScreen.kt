@@ -95,7 +95,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("share2stik") },
+                title = { Text("Stikah") },
                 actions = {
                     IconButton(onClick = pick) { Icon(Icons.Outlined.VideoLibrary, "Pick a video") }
                     IconButton(onClick = pickPhoto) { Icon(Icons.Outlined.AddPhotoAlternate, "Photo + sound") }
@@ -121,7 +121,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    "Share a reel or YouTube video to share2stik, or pick a video from your phone. Or put a sound on a photo.",
+                    "Share a reel or YouTube video to Stikah, or pick a video from your phone. Or put a sound on a photo.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -155,7 +155,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
     if (about) {
         AlertDialog(
             onDismissRequest = { about = false },
-            title = { Text("share2stik") },
+            title = { Text("Stikah") },
             text = {
                 Text(
                     "Makes WhatsApp sound stickers from shared videos.\n\n" +

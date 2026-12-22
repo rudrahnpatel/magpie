@@ -1,14 +1,17 @@
-<p align="center"><img src="docs/icon-512.png" width="128" alt="share2stik icon"></p>
+<p align="center"><img src="docs/icon-512.png" width="128" alt="Stikah icon"></p>
 
-# share2stik
+# Stikah
+
+*Formerly share2stik. The package id (`app.share2stik`), provider authority, crate and build settings keep
+the old name: changing them would make Android treat it as a new app and lose the packs in WhatsApp.*
 
 Make WhatsApp **stickers with sound** from reels and videos. Share an Instagram reel or a
-YouTube video/short to share2stik, pick up to 10 seconds, crop it, and add it to WhatsApp as a
+YouTube video/short to Stikah, pick up to 10 seconds, crop it, and add it to WhatsApp as a
 looping **animated sticker** with the clip's sound (or a still one).
 
 ## What it does
 
-1. **Share** a reel / YouTube link to share2stik from the Android share sheet (or share a video
+1. **Share** a reel / YouTube link to Stikah from the Android share sheet (or share a video
    file, or pick one from the gallery with the video button).
 2. It **downloads** the video with yt-dlp at SD quality (720p at most), showing real progress
    (percent, size, speed, ETA), and opens the **editor**:
@@ -177,7 +180,7 @@ The gear on the main screen opens Settings:
 
 ### Photo + sound (v1.2)
 
-Put a sound on a photo: share a photo to share2stik, or tap the **photo button** on the home
+Put a sound on a photo: share a photo to Stikah, or tap the **photo button** on the home
 screen (system photo picker). Crop it with the same box and ratio chips as videos (1:1, 16:9,
 4:3, 3:4, Full; transparent letterbox), then give it a sound from one of three visible tabs:
 
@@ -262,7 +265,7 @@ updates* shows the installed version and has **Check now**.
   tool/release_android.sh [notes.md]
   ```
 
-  It builds the signed arm64 release APK as `build/release/share2stik-<version>.apk`, checks it
+  It builds the signed arm64 release APK as `build/release/stikah-<version>.apk`, checks it
   isn't debug-signed, and runs `gh release create v<version>` when `gh` is logged in and the repo
   is set; otherwise it prints the manual steps.
 - Debug builds don't auto-check (they're debug-signed: a release APK can't install over them).

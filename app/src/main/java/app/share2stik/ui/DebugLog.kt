@@ -143,11 +143,11 @@ fun Modifier.thinScrollbar(state: LazyListState, color: Color): Modifier = drawW
 
 fun copyText(ctx: Context, text: String) {
     val cm = ctx.getSystemService(ClipboardManager::class.java)
-    cm.setPrimaryClip(ClipData.newPlainText("share2stik log", text))
+    cm.setPrimaryClip(ClipData.newPlainText("Stikah log", text))
 }
 
 fun shareText(ctx: Context, text: String, title: String) {
-    val f = File(Paths.sharedDir(ctx), "share2stik-log.txt")
+    val f = File(Paths.sharedDir(ctx), "stikah-log.txt")
     f.writeText(text)
     shareLogFile(ctx, f, title)
 }
@@ -160,7 +160,7 @@ fun shareLogFile(ctx: Context, f: File, title: String) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, "share2stik log: $title")
+        putExtra(Intent.EXTRA_SUBJECT, "Stikah log: $title")
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     ctx.startActivity(Intent.createChooser(send, "Share log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
