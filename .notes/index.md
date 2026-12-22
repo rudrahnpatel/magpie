@@ -9,3 +9,4 @@
 - [instagram_photo_posts.md](instagram_photo_posts.md) — Instagram posts with no video: what yt-dlp exposes (pictures yes, music no), single picture into Photo + sound, carousel batch grid with per-slide crop, soundless stickers, packs of 30
 - [crop_handles_publisher_first_frame.md](crop_handles_publisher_first_frame.md) — cut-out white first frame (stream start misalignment) + first-frame validator, crop corner/edge handles with ratio lock/free mode, pack publisher setting (no forced share2stik)
 - [pack_backup_and_sharing.md](pack_backup_and_sharing.md) — `.stickerpack` files: share one pack, back up / restore all; the zip + manifest format, untrusted-import rules, staging then one-step commit, intent filters
+- [edit_and_both_versions.md](edit_and_both_versions.md) — edit saved stickers from a stored trimmed source (disk layout, sharing, atomic replace), one-tap restore/remove background, Save both, finding an old clip by its sound, outline switch

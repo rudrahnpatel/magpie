@@ -117,6 +117,26 @@ class EditLogicTest {
         assertTrue(oldClipNote(false, false, false).contains("wasn't found"))
     }
 
+    /** Imported and restored stickers come without a project, some without a link or a record. */
+    @Test
+    fun restoredStickersOpenLikeOldOnes() {
+        fun sticker(url: String?, encode: JSONObject?) = Core.Sticker("s_1", "s_1.webp", "s_1.opus", listOf("😂"), "t", "t", null, 5000, url, encode, null)
+        fun entry(s: Core.Sticker) = Core.PackEntry(
+            Core.Pack("pack_1", "P", "P", false, null, 1, false, true, listOf(s)), Core.Status(1, 0, false, 2, 29, emptyList()),
+        )
+        val full = sticker("https://x", JSONObject("""{"kind":"animated","fps":15,"cutout":true,"crop":"Crop(aspect=TALL, cx=0.5, cy=0.4, scale=0.9, free=null)"}"""))
+        assertEquals(EditWay.LINK, full.editWay())
+        val t = app.share2stik.ui.EditTarget.of(entry(full), full, null, again = true)
+        assertNull(t.settings)
+        assertNull(t.sourceId)
+        assertTrue(t.cutout)
+        assertEquals(OldMake(Crop(Aspect.TALL, 0.5f, 0.4f, 0.9f), null, 15), t.old)
+        val bare = sticker(null, null)
+        assertEquals(EditWay.PICK, bare.editWay())
+        assertEquals(OldMake(null, null, null), app.share2stik.ui.EditTarget.of(entry(bare), bare, null).old)
+        assertEquals(EditWay.NONE, sticker("https://song", JSONObject("""{"kind":"photo"}""")).editWay())
+    }
+
     @Test
     fun bothVersionsNeedFewerFillers() {
         assertEquals(listOf(2, 1, 0, 0), (0..3).map { fillersNeeded(it, 1) })

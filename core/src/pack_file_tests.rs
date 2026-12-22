@@ -38,8 +38,30 @@ impl Env {
             variant_image_paths: vec![],
             max_sound_ms: 10_000,
             encode: Some(json!({"kind": "still", "q": 80})),
+            project: None,
+            after: None,
         };
         self.st.add_sticker(pack, &s).unwrap()
+    }
+
+    /// Gives stored sticker [i] of [pack] the edit project [source].
+    fn project(&self, pack: &str, i: usize, source: &str) {
+        let dir = self.at.join("store/sources").join(source);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("media.mp4"), b"video").unwrap();
+        self.st
+            .edit(|d| {
+                let p = d.packs.iter_mut().find(|p| p.identifier == pack).unwrap();
+                p.stickers[i].project = serde_json::from_value(json!({"source": source, "settings": {"start_s": 5}})).unwrap();
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn sources(&self) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(self.at.join("store/sources")).into_iter().flatten().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
     }
 
     fn pack(&self, name: &str, n: usize, animated: bool) -> String {
@@ -698,4 +720,39 @@ proptest! {
             prop_assert!(e.st.status(&p.identifier).unwrap().issues.iter().all(|i| i.contains("tray")));
         }
     }
+}
+
+/// Replacing a pack lets go of its stickers' edit projects: a source nobody names any more goes,
+/// one that a sticker elsewhere still uses stays. Restored stickers have no project.
+#[test]
+fn replacing_a_pack_releases_its_edit_projects() {
+    let a = env();
+    let one = a.pack("One", 3, false);
+    let two = a.pack("Two", 3, false);
+    a.project(&one, 0, "src_shared1");
+    a.project(&two, 0, "src_shared1");
+    a.project(&one, 1, "src_own1");
+    a.project(&one, 2, "src_own1");
+    assert_eq!(a.sources(), ["src_own1", "src_shared1"]);
+    let file = a.at.join("all.zip");
+    export_backup(&a.st, &file, 0).unwrap();
+
+    // A failed replace lets go of nothing.
+    a.open(&file).unwrap();
+    fs::remove_file(a.staging().join("1_1.webp")).unwrap();
+    assert!(commit(&a.st, &a.staging(), &[0, 1], true).is_err());
+    assert_eq!(a.sources(), ["src_own1", "src_shared1"]);
+
+    let packs = a.st.read().unwrap().packs;
+    let at = |id: &str| packs.iter().position(|p| p.identifier == id).unwrap();
+    a.open(&file).unwrap();
+    assert_eq!(commit(&a.st, &a.staging(), &[at(&one)], true).unwrap().replaced, 1);
+    assert_eq!(a.sources(), ["src_shared1"], "Two still uses the shared one");
+    let d = a.st.read().unwrap();
+    let restored = d.packs.iter().find(|p| p.identifier == one).unwrap();
+    assert!(restored.stickers.iter().all(|s| s.project.is_none() && s.source_url.is_some() && s.encode.is_some()));
+
+    a.open(&file).unwrap();
+    assert_eq!(commit(&a.st, &a.staging(), &[at(&two)], true).unwrap().replaced, 1);
+    assert!(a.sources().is_empty());
 }

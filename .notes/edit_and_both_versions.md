@@ -105,7 +105,8 @@ cropped, so `OldMake` reads it back. The editor says what was found and what was
 
 `StickerImage.edge()` decides it for every path: the still canvas, and the mask + overlay PNGs both
 animated encoders (ffmpeg and Rust) use. It is part of `AnimatedSticker.Job.key` and the asset names, so
-previews, raw frames and size models never mix. Cut-outs keep their shape-following outline.
+previews, raw frames and size models never mix. Checked by decoding real encodes (1:1 and 16:9, both
+encoders): off, every pixel along the picture's straight edges is opaque video in every frame; on, white. Cut-outs keep their shape-following outline.
 Stickers without a stored value had the border, so they keep it when edited.
 
 ## Why

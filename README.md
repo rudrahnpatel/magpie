@@ -14,8 +14,8 @@ looping **animated sticker** with the clip's sound (or a still one).
    (percent, size, speed, ETA), and opens the **editor**:
    - the video, large, with a **crop box** (drag a corner or edge to resize, drag inside to move, pinch to resize; a ratio chip keeps its ratio, Full resizes freely; outside is dimmed, thirds grid while held) and
      shape chips **1:1 · 16:9 · 4:3 · 3:4 · Full**. Non-square crops sit centred on WhatsApp's
-     512×512 canvas with a transparent letterbox; the white outline and rounded corners go
-     around the picture itself;
+     512×512 canvas with a transparent letterbox; the rounded corners (and the optional
+     white outline) go around the picture itself;
    - a **filmstrip** timeline with a thin waveform under it and draggable start/end; "Play clip"
      loops the selection with sound. The selection opens on the loudest 5 seconds and can stretch
      to **10 seconds** (WhatsApp's limit for sticker sounds from sticker apps).
@@ -41,6 +41,10 @@ looping **animated sticker** with the clip's sound (or a still one).
      services downloads it the first time). *Still* uses Any subject. When no subject is
      found, the model is missing or the cut-out fails, the sticker keeps its background and the
      editor says why.
+     **Save both** (shown while Remove background is on) makes two stickers in one go, the cut-out
+     and the normal one, next to each other in the pack.
+   - **Outline**: a white border around a normal sticker, off by default; the app remembers your
+     last choice. Also in Photo + sound and carousels. Cut-outs always have their own outline.
 4. **Make sticker** encodes the clip as mono Opus (32 kbps, loudness-normalised) and saves the
    sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
    new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
@@ -52,8 +56,26 @@ looping **animated sticker** with the clip's sound (or a still one).
    - Or keep adding sounds; until a pack has 3, the button stays off with a note.
    - After a pack is in WhatsApp, new stickers show **Update in WhatsApp**.
 6. **Share as audio** sends just the clip as an audio file, no pack needed.
-7. The **library** lists packs (marked Animated or Still) and stickers: tap to play,
-   long-press to delete, edit (name and publisher) or delete packs.
+7. The **library** lists packs (marked Animated or Still) and stickers: tap to play, the
+   pencil to edit one, hold for more (emoji, move to another pack, delete). Packs can be edited (name
+   and publisher) or deleted.
+
+## Editing a sticker
+
+- The **pencil** reopens the editor with the sticker's clip, crop, frame rate, background and outline
+  as they were. **Save changes** puts the new version in the old one's place; if the pack is in
+  WhatsApp, the next screen offers *Update in WhatsApp*. Nothing changes until it's saved.
+- A cut-out has a second button, **Restore background**: one tap, no editor, same crop, clip and
+  sound. Choose *Replace this sticker* or *Keep both*. A normal video sticker has **Remove background**
+  in the hold menu and in the editor.
+- For this the app keeps a short piece of the video (the clip and 5 s on each side, 2 to 5 MB) or the
+  photo with each new sticker. *Settings → Edit projects* shows the space used and can clear it;
+  the stickers stay, but can't be edited any more.
+- **Older or imported stickers** have no such piece. The app downloads the video again from the
+  sticker's link, or you pick it from the phone, and it finds the old clip by its sound; the old crop
+  comes back too if it was recorded. When it can't find the clip it says so. Old photo stickers
+  can't be re-edited, only moved or given other emoji.
+- Changing Animated to Still (or back) moves the sticker to a pack of that kind.
 
 ## Instagram photo posts
 
@@ -125,6 +147,7 @@ The gear on the main screen opens Settings:
   updates itself on first launch and then at most once a day, in the background; the first
   download waits for that first update ("Updating yt-dlp…"), because the bundled version is
   too old for Instagram.
+- **Edit projects**: the space used by the pieces kept for editing, with a **Clear** button.
 - **Clear cache**: deletes downloaded videos, work files and yt-dlp's cache (packs stay).
 
 ### Photo + sound (v1.2)
@@ -171,7 +194,7 @@ It uses `~/.cargo/bin/cargo` unless `-Pshare2stik.cargo=/path/to/cargo` or `$CAR
 - Default ABI: `arm64-v8a` only. For an x86_64 emulator:
   `./gradlew assembleDebug -Pshare2stik.abis=arm64-v8a,x86_64`
 - Rust tests: `cd core && cargo test`
-- JVM unit tests: `./gradlew testDebugUnitTest`
+- JVM unit tests: `./gradlew testDebugUnitTest` (the first run downloads an Android jar for Robolectric)
 
 The APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
 
