@@ -98,7 +98,7 @@ class ReplayLogicTest {
         assertEquals("1 peak · approximate", replayNote(coarse, r))
         assertEquals("1 peak", replayNote(coarse, Core.Range(0.0, 10.0)))
         assertEquals("At the peak · approximate", replayNote(coarse.copy(peak = 0, range = r), r))
-        assertEquals("No part stands out", replayNote(ReplayState(graph(List(20) { 0.1 }, 1.0)), r))
+        assertEquals("Nothing stands out here", replayNote(ReplayState(graph(List(20) { 0.1 }, 1.0)), r))
     }
 
     @Test

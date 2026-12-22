@@ -39,7 +39,7 @@ data class ReplayState(val graph: Replay, val peak: Int? = null, val range: Core
 /** What the row under the clip selector says. A point longer than the clip is only an area. */
 internal fun replayNote(s: ReplayState, range: Core.Range): String {
     val n = s.graph.peaks.size
-    if (n == 0) return "No part stands out"
+    if (n == 0) return "Nothing stands out here"
     val where = when {
         n == 1 -> if (s.isAt(range)) "At the peak" else "1 peak"
         s.isAt(range) -> "Peak ${s.peak!! + 1} of $n"

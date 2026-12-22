@@ -88,7 +88,8 @@ slider the inset is 2 dp, half of the Material thumb, where its track really sta
 none for the looping Shorts, the steady decay and the closing climb, and the expected peaks for the
 others (`cargo test print_real -- --ignored --nocapture` lists them). Rendered on the host at 360 dp.
 
-Not checked on a phone: the graph's look over real thumbnails, the read time, and TalkBack.
+Not checked on a phone: the graph over real thumbnails and above the playing preview's slider (only the
+picker without a preview was rendered), the read time, and TalkBack.
 
 ## Limits
 
