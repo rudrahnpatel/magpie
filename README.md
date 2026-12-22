@@ -12,7 +12,8 @@ looping **animated sticker** with the clip's sound (or a still one).
 ## What it does
 
 1. **Share** a reel / YouTube link to Magpie from the Android share sheet (or share a video
-   file, or pick one from the gallery with the video button).
+   file). Or start in the app, from the row at the bottom of the home screen: **Paste link**, **Video**
+   or **Photo + sound**. Paste link reads the clipboard only when you tap it.
 2. It **downloads** the video with yt-dlp at SD quality (720p at most), showing real progress
    (percent, size, speed, ETA), and opens the **editor**:
    - the video, large, with a **crop box** (drag a corner or edge to resize, drag inside to move, pinch to resize; a ratio chip keeps its ratio, Full resizes freely; outside is dimmed, thirds grid while held) and
@@ -27,19 +28,19 @@ looping **animated sticker** with the clip's sound (or a still one).
 3. **Animated** (default) or **Still**:
    - *Animated*: the selected clip as a looping animated WebP. The crop always **fills** the
      sticker (1:1 is 512×512, 16:9 is 512×288). WhatsApp caps animated stickers at 500 KB, so a
-     **Smooth ↔ Sharp** slider picks the frame rate (25, 20, 15, 12 or 10 fps, never lower) and
+     **Smooth or sharp** slider (folded away under the sticker's preview) picks the frame rate (25, 20, 15, 12 or 10 fps, never lower) and
      the app finds the best picture that fits: it lowers the *detail* (renders the crop softer,
      still full size) and the quality, never the size on screen. "Auto" (the Smooth end) picks
      the smoothest frame rate that still looks good. All five stops are encoded in the
-     background, so moving the slider swaps instantly (✓ marks the finished ones); until a stop
-     is done its label shows an estimate ("≈ 470 KB est."). It always compresses to fit: a long
+     background, so moving the slider swaps instantly (a tick marks the finished ones); until a stop
+     is done the line beside the preview shows an estimate ("≈ 470 KB est."). It always compresses to fit: a long
      busy clip at a high fps just gets a softer picture, with a quiet note that a lower fps is
      sharper. Only if even the softest picture can't fit does it save at a lower fps, and say so.
    - *Still*: one frame (slider), 512×512 static WebP ≤100 KB.
    - **Remove background** (both kinds): cuts the subject out on the phone and puts it on a
      transparent 512×512 sticker, filling the canvas, with a white outline that follows its
      shape. For *Animated* every frame of the clip is cut out once (15 per second, "Cutting out
-     frame 34 of 80…") and kept, so changing the crop, the Smooth ↔ Sharp slider or quality
+     frame 34 of 80…") and kept, so changing the crop, the Smooth or sharp slider or quality
      never cuts out again; moving the clip only cuts out the new frames. Two models:
      **Person · fast** (ML Kit Selfie Segmentation, in the app, people only, the default) and
      **Any subject** (ML Kit Subject Segmentation, objects and animals too, slower; Google Play
@@ -54,16 +55,17 @@ looping **animated sticker** with the clip's sound (or a still one).
    sticker into a pack of the same kind (WhatsApp packs are all-animated or all-still), or a
    new one ("My sounds 1", …). The settings used (fps, size, quality, crop) are stored with it.
 5. **Add to WhatsApp** sends the pack to WhatsApp. A pack needs at least 3 stickers:
-   - **Quick add** (on by default for a pack with fewer than 3) fills the gap with "filler"
-     copies of the new sound (still: nearby frames; animated: the same clip, made distinct by an invisible pixel), so you can add it right away and then, in
-     WhatsApp, long-press the sticker → *Add to favourites*. Real stickers you add later replace
-     the fillers one by one.
-   - Or keep adding sounds; until a pack has 3, the button stays off with a note.
+   - **Add 2 copies to fill the pack** (on by default for a pack with fewer than 3) fills the gap with
+     copies of the new sticker (still: nearby frames; animated: the same clip, made distinct by an invisible pixel), so you can add it right away and then, in
+     WhatsApp, hold the sticker and choose *Add to favourites*. Real stickers you add later replace
+     the copies one by one.
+   - Or keep adding sounds; until a pack has 3, a note says how many are missing.
    - After a pack is in WhatsApp, new stickers show **Update in WhatsApp**.
 6. **Share as audio** sends just the clip as an audio file, no pack needed.
-7. The **library** lists packs (marked Animated or Still) and stickers: tap to play, the
-   pencil to edit one, hold for more (emoji, move to another pack, delete). Packs can be edited (name
-   and publisher) or deleted.
+7. The **home screen** shows each pack as a shelf of big stickers: tap one to play it (an animated one
+   moves while its sound plays), the pencil to edit it, hold for more (emoji, move to another pack,
+   delete). Tap a pack's name to open it: all its stickers, sharing as a file, name and publisher,
+   delete.
 
 ## Editing a sticker
 
@@ -117,14 +119,14 @@ Videos longer than **2 minutes** (and live streams, or links whose length is unk
 downloaded whole. After "Checking video…" the **Pick a part** screen opens:
 
 - a low-res preview of the video streams right there (360p at most), with a scrub bar and the
-  time; **Mark start here** and **Mark end here** set the part at the playhead, or type the times
+  time; **Start here** and **End here** set the part at the playhead, or type the times
   (`12:03`, `1:02:03`, `1m23s`). End starts at Start + 10 s; a part is 1 to 60 s;
 - a YouTube link with a timestamp (`?t=83`, `&t=1m23s`, `#t=1m23s`) opens at that time;
 - if the preview can't play (some sites, expired or blocked links), the thumbnail shows and the
   typed times still work;
 - **Download this part** fetches only that part plus 3 s on each side; the editor then opens
   with the part selected and the title shows where it is ("12:03–12:13 of 24:51");
-- **Download whole video anyway** keeps the old behaviour.
+- **Download the whole video** keeps the old behaviour.
 
 Shorter videos and reels work exactly as before, with no extra wait: the same yt-dlp run checks
 the length and downloads. Measured on a computer, on a 10-minute YouTube video a 16 s part took 12 s and 7 MB at 720p
@@ -134,14 +136,14 @@ Details in [`.notes/long_video_sections.md`](.notes/long_video_sections.md).
 
 ## Sharing and backing up packs
 
-- **Share a pack**: the share button on a pack (ready packs only) makes one `.stickerpack` file and
+- **Share a pack**: open the pack and tap **Share as a file** (ready packs only): it makes one `.stickerpack` file and
   opens the share sheet. It holds the stickers, sounds, icon and the publisher name shown in
   WhatsApp, and nothing else about you: no links, no dates, no file names of your own videos, and the
   sounds' hidden metadata is removed.
-- **Import a pack**: the **Import a pack** button in the library, or open / share the file into the
+- **Import a pack**: the **Import pack** button on the home screen, or open / share the file into the
   app from a chat or file manager. A preview (name, publisher, stickers, tap to hear) comes first.
-- **Back up**: *Settings → Backup → Back up* saves all packs, unfinished ones too, to one file where
-  you choose, and reads it back to check it. **Restore** brings them back with their identifiers, so
+- **Back up**: *Settings → Back up all packs* saves all packs, unfinished ones too, to one file where
+  you choose, and reads it back to check it. **Restore from a backup** brings them back with their identifiers, so
   WhatsApp recognises them; packs that are already in the app are kept unless you pick Replace.
 - **Include videos for editing** is asked each time you back up, with its size (2 to 5 MB per sticker,
   off by default). With it, restored stickers can be edited just like before; without it they come back,
@@ -156,31 +158,29 @@ button. The format and its safety rules are in
 
 ## Settings
 
-The gear on the main screen opens Settings:
+The gear on the home screen opens Settings, your own things first:
 
-- **Debug mode** (off by default): the download and editor screens show a live, scrolling log of
-  everything at CLI level: the exact yt-dlp and ffmpeg command lines, every stdout/stderr line
-  (download progress included), yt-dlp update attempts, every animated-sticker probe and encode,
-  step timings (resolve, download, waveform, encode, webp) and the full final error. **Copy**
-  and **Share** buttons; the last 8 job logs stay readable under *Recent job logs*. The same
-  lines go to logcat under the tags `share2stik.*` (`adb logcat -s 'share2stik.*'`).
-- **Force IPv4** (on by default): yt-dlp runs with `-4`. On some networks the phone has an IPv6
-  address but no working IPv6 route: Instagram and YouTube then hang for minutes. With IPv4 a
-  reel resolves in a few seconds.
-- **Publisher name**: what WhatsApp shows under each pack's name. Empty (default): each pack
-  shows its own name there, never the app's name. A pack can have its own publisher in the
-  Library (*Edit pack*). Changing either makes WhatsApp refetch the pack.
-- **Animated stickers: Smooth ↔ Sharp**: where the editor's slider starts.
-- **yt-dlp**: the version in use and when it was last checked, plus **Update now**. yt-dlp
-  updates itself on first launch and then at most once a day, in the background; the first
-  download waits for that first update ("Updating yt-dlp…"), because the bundled version is
-  too old for Instagram.
-- **Edit projects**: the space used by the pieces kept for editing, with a **Clear** button.
-- **Clear cache**: deletes downloaded videos, work files and yt-dlp's cache (packs stay).
+- **Your stickers**: the **publisher name** WhatsApp shows under a pack's name (empty: each pack shows
+  its own name; one pack can have its own, set on the pack's page; changing either makes WhatsApp refetch
+  the pack), where the editor's **Smooth or sharp** slider starts, and the **sharper encoder** switch.
+- **Backup and storage**: back up and restore, **Edit projects** (the space used by the pieces kept for
+  editing, with a **Clear** button) and **Clear cache** (downloaded videos, work files and yt-dlp's cache;
+  packs stay).
+- **Updates**: the app's own (see *Releases & updates*) and the downloader's. yt-dlp updates itself on
+  first launch and then at most once a day, in the background; the first download waits for that first
+  update ("Updating yt-dlp…"), because the bundled version is too old for Instagram.
+- **About**: versions and the font's licence.
+- **Troubleshooting**: **Force IPv4** (on by default): yt-dlp runs with `-4`. On some networks the phone
+  has an IPv6 address but no working IPv6 route: Instagram and YouTube then hang for minutes. With IPv4 a
+  reel resolves in a few seconds. **Debug mode** (off by default): the download and editor screens show a
+  live, scrolling log of everything at CLI level: the exact yt-dlp and ffmpeg command lines, every
+  stdout/stderr line, yt-dlp update attempts, every animated-sticker probe and encode, step timings and the
+  full final error, with **Copy** and **Share**; the last 8 job logs stay readable under *Recent job logs*.
+  The same lines go to logcat under the tags `share2stik.*` (`adb logcat -s 'share2stik.*'`).
 
 ### Photo + sound (v1.2)
 
-Put a sound on a photo: share a photo to Magpie, or tap the **photo button** on the home
+Put a sound on a photo: share a photo to Magpie, or tap **Photo + sound** on the home
 screen (system photo picker). Crop it with the same box and ratio chips as videos (1:1, 16:9,
 4:3, 3:4, Full; transparent letterbox), then give it a sound from one of three visible tabs:
 
@@ -191,8 +191,8 @@ screen (system photo picker). Crop it with the same box and ratio chips as video
   first time you tap Record).
 
 The same clip selector (waveform, Play clip, 10 s max) trims the sound. The result is a
-**still** sticker with sound, saved into a still pack with the usual checks, Quick add (fillers
-are copies of the picture made distinct by an invisible mark) and Add to WhatsApp.
+**still** sticker with sound, saved into a still pack with the usual checks, copies to fill the pack
+(the picture made distinct by an invisible mark) and Add to WhatsApp.
 
 Downloads and work files live in the app cache and are removed once the sticker is made (left-
 overs older than 6 hours are cleaned at start).
@@ -223,6 +223,8 @@ It uses `~/.cargo/bin/cargo` unless `-Pshare2stik.cargo=/path/to/cargo` or `$CAR
   `./gradlew assembleDebug -Pshare2stik.abis=arm64-v8a,x86_64`
 - Rust tests: `cd core && cargo test`
 - JVM unit tests: `./gradlew testDebugUnitTest` (the first run downloads an Android jar for Robolectric)
+- Pictures of the real screens, drawn on the PC with made-up stickers: `(cd core && cargo build --release)`, then
+  `./gradlew testDebugUnitTest --tests '*ScreenshotsTest' -Pmagpie.shots=/some/folder`
 
 The APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
 
@@ -270,7 +272,7 @@ updates* shows the installed version and has **Check now**.
   is set; otherwise it prints the manual steps.
 - Debug builds don't auto-check for updates. When `key.properties` is there they carry the release key, so
   a release installs over them and the packs stay. A debug build made without the key can't be updated
-  that way: back the packs up first (*Settings → Backup*, with **Include videos for editing** ticked to keep
+  that way: back the packs up first (*Settings → Back up all packs*, with **Include videos for editing** ticked to keep
   them editable), uninstall, install, restore.
 - R8/minify is off: youtubedl-android, the JNI core and the WhatsApp provider would need keep
   rules, and the APK is almost all native payload, so shrinking saves little.
@@ -280,16 +282,17 @@ updates* shows the installed version and has **Check now**.
 - `core/` — Rust: link parsing, clip rules (10 s max, 5 s default), waveform peaks, most-replayed peaks, the sticker
   pack store and checks of every file against WhatsApp's limits. One JNI call
   (`NativeCore.call(method, json)`).
-- `app/` — Kotlin + Jetpack Compose (Material 3, dark): share target, screens, the WhatsApp
+- `app/` — Kotlin + Jetpack Compose (Material 3, always dark, set in Google Sans Flex under the SIL Open Font License): share target, screens, the WhatsApp
   ContentProvider and add intent, yt-dlp + ffmpeg via
   [youtubedl-android](https://github.com/JunkFood02/youtubedl-android).
 
-More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md).
+More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md); the look and the screens are in
+[`.notes/magpie_brand_and_ui.md`](.notes/magpie_brand_and_ui.md).
 
 ## Known limits
 
 - yt-dlp breaks when Instagram/YouTube change things. It updates itself daily; *Settings →
-  Update now* (also offered on the error screen) fetches the latest at once.
+  Downloader → Update* (also offered on the error screen) fetches the latest at once.
 - Downloads use IPv4 by default (see Settings). Network errors and timeouts say so and point to
   *Force IPv4*; only real login/private/rate-limit errors say "needs a login".
 - YouTube is fetched with yt-dlp's `android_vr` client first: it skips the JavaScript challenge
