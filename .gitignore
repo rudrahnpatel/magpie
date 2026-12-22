@@ -20,3 +20,6 @@ captures/
 # Rust libs built by cargo-ndk during the Gradle build
 app/src/main/jniLibs/
 .claude/worktrees/
+
+# Launch video work files
+brag-output*/

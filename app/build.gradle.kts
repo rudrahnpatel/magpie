@@ -86,6 +86,7 @@ android {
         all { t ->
             (project.findProperty("magpie.shots") as String?)?.let {
                 t.systemProperty("magpie.shots", it)
+                (project.findProperty("magpie.promo") as String?)?.let { p -> t.systemProperty("magpie.promo", p) }
                 t.jvmArgs("-Djava.library.path=${rootProject.file("core/target/release")}")
                 t.maxHeapSize = "2g"
                 t.outputs.upToDateWhen { false }

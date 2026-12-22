@@ -6,6 +6,21 @@ Make WhatsApp **stickers with sound** from reels and videos. Share an Instagram 
 YouTube video/short to Magpie, pick up to 10 seconds, crop it, and add it to WhatsApp as a
 looping **animated sticker** with the clip's sound (or a still one).
 
+**[Download the latest version](https://github.com/rudrahnpatel/magpie/releases/latest)** (Android 8 or newer, arm64)
+
+<table>
+<tr>
+<td align="center" width="33%"><img src="docs/screens/crop.png" width="240" alt="Pick up to 10 seconds and crop it"><br>Pick up to 10 seconds and crop it</td>
+<td align="center" width="33%"><img src="docs/screens/text.png" width="240" alt="Add text and drag it anywhere"><br>Add text and drag it anywhere</td>
+<td align="center" width="33%"><img src="docs/screens/cutout.png" width="240" alt="Remove the background"><br>Remove the background</td>
+</tr>
+<tr>
+<td align="center" width="33%"><img src="docs/screens/home.png" width="240" alt="Your packs, with sound"><br>Your packs, with sound</td>
+<td align="center" width="33%"><img src="docs/screens/photos.png" width="240" alt="A whole Instagram post at once"><br>A whole Instagram post at once</td>
+<td align="center" width="33%"><img src="docs/screens/pack.png" width="240" alt="Edit, tag and share a pack"><br>Edit, tag and share a pack</td>
+</tr>
+</table>
+
 ## What it does
 
 1. **Share** a reel / YouTube link to Magpie from the Android share sheet (or share a video

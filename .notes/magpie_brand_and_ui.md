@@ -65,3 +65,11 @@ Not done on purpose: a light theme, dynamic colour, gradients or glow, decorativ
 PNGs at 360 and 412 dp, at font scale 1.3 and in landscape. It is skipped unless `-Pmagpie.shots=DIR` is given; it needs the
 core built for the PC (`cd core && cargo build --release`). It can't show video, sound, animated WebP or the system bars, and
 it places dialogs itself.
+
+## README screenshots and launch video
+Both come from `ScreenshotsTest`, never from a phone: real screens, made-up stickers, nobody's reels.
+- `docs/screens/*.png`: shots of `w360`, reduced to 256 colours.
+- `promo()` (`-Pmagpie.shots=DIR -Pmagpie.promo=1`) draws the editor moving, 15 frames a second: crop and clip, text,
+  Remove background. The video's screen scenes are these frames, so they can't drift from the app.
+- The video (HyperFrames project, own music and sounds from sine waves, so no copyright claims) is in the gitignored
+  `brag-output/`.

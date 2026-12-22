@@ -107,6 +107,61 @@ class ScreenshotsTest {
         library(); video(); photo()
     }
 
+    /** Moving screens for the launch video, 15 frames a second: PNGs named clip-000, text-000, cut-000 … */
+    @Test
+    fun promo() {
+        assumeTrue("set -Pmagpie.promo=1 for the video's frames", System.getProperty("magpie.promo") != null)
+        tag = "promo"
+        RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
+        launch(); setPacks(packs())
+        fun ease(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        fun beat(i: Int) = i / 15f * 1.6f
+        fun loud(i: Int) = 0.6f + 0.4f * Math.abs(Math.sin(i * 0.9)).toFloat()
+        val base = ready().let { it.copy(media = SourceMedia(it.media.video, "When the kettle has had enough", null, it.media.jobDir), replay = null) }
+        flow<Editor>(vm, "_editor").value = base
+        flow<Filmstrip>(vm, "_filmstrip").value = Filmstrip(base.media.video.path, 0.0, 30.0, List(8) { FakeArt.scene(180, 320, 1, it * .3f, if (it in 2..4) 1f else 0f).asImageBitmap() })
+        film(FakeArt.scene(720, 1280, 1))
+        val square = Crop(Aspect.SQUARE, .5f, .5f, 1f)
+        for (i in 0 until 48) {
+            val a = ease((i - 6) / 20f)
+            val b = ease((i - 28) / 14f)
+            flow<Editor>(vm, "_editor").value = base.copy(crop = if (i < 28) Crop(Aspect.FULL, .5f, .5f, 1f, .5625f + .4375f * a) else square, range = Core.Range(8.9 - 1.6 * b, 13.9 - 2.6 * b))
+            windows().flatMap { views(it.first).toList() }.filterIsInstance<PlayerView>().forEach { it.foreground = BitmapDrawable(app.resources, FakeArt.scene(720, 1280, 1, beat(i), loud(i))) }
+            frame("clip", i)
+        }
+        fun pic(i: Int) = StickerImage.compose(FakeArt.scene(512, 512, 1, beat(i), loud(i)), Crop(), VideoSize(512, 512), false)
+        fun words(n: Int, y: Float, size: Float) = Caption(listOf(TextLayer("ABSOLUTELY NOT".take(n), .5f, y, size)))
+        val range = Core.Range(7.3, 11.3)
+        flow<Editor>(vm, "_editor").value = base.copy(crop = square, range = range, preview = pic(0)); pump()
+        check(click("Text") && click("Add text"))
+        for (i in 0 until 48) {
+            val d = ease((i - 20) / 14f)
+            val z = ease((i - 34) / 9f)
+            flow<Editor>(vm, "_editor").value = base.copy(crop = square, range = range, preview = pic(i), caption = words((i - 2).coerceIn(0, 14), .5f + .37f * d, 40f + 18f * z))
+            frame("text", i)
+        }
+        val said = words(14, .87f, 58f)
+        val fin = base.copy(crop = square, range = range, caption = said, finishing = true, preview = pic(0))
+        flow<Editor>(vm, "_editor").value = fin; pump(); scroll(330f)
+        fun done(b: Bitmap, i: Int): Editor.Variants {
+            val f = File(app.cacheDir, "promo$i.png").apply { outputStream().use { said.drawOn(b).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            return Editor.Variants("k", mapOf(1 to AnimatedSticker.Result(f, 20, AnimatedSticker.Rung(62, 320), 470_000, 80, 4000)))
+        }
+        for (i in 0 until 48) {
+            val on = i >= 12
+            val cut = i >= 27
+            val b = if (cut) FakeArt.cutout(1, beat(i), loud(i)) else pic(i)
+            flow<Editor>(vm, "_editor").value = fin.copy(
+                removeBg = on, preview = b, variants = if (on && !cut) Editor.Variants() else done(b, i),
+                cutProgress = if (on && !cut) MaskCache.Progress(((i - 11) * 4).coerceAtMost(60), 60) else null,
+            )
+            frame("cut", i)
+        }
+        close()
+    }
+
+    private fun frame(name: String, i: Int) { pump(4); shot("$name-${"%03d".format(i)}", 0) }
+
     private fun all(t: String, w: Int, font: Float) {
         tag = t
         RuntimeEnvironment.setQualifiers("w${w}dp-h${if (w == 360) 780 else 915}dp-xhdpi")
@@ -188,7 +243,7 @@ class ScreenshotsTest {
         if (scroll(700f)) shot("photo-look")
         scroll(-3000f)
         val wide = StickerImage.compose(ph, Crop(Aspect.WIDE), VideoSize(900, 1200), false)
-        flow<PhotoState?>(pvm, "_state").value = s.copy(crop = Crop(Aspect.WIDE), preview = wide, caption = Caption(listOf(TextLayer("Me after one", y = 0.12f), TextLayer("sticker app", 0.3f, 0.6f, 44f))))
+        flow<PhotoState?>(pvm, "_state").value = s.copy(crop = Crop(Aspect.WIDE), preview = wide, caption = Caption(listOf(TextLayer("Me at 9 am", y = 0.12f), TextLayer("still loading", 0.3f, 0.6f, 44f))))
         if (click("Text")) { shot("photo-text"); click("Crop") }
         val two = Caption(listOf(TextLayer("Hello")))
         val post = PostUi(author = "someone", carousel = true, slides = List(5) { PostSlideUi(it, FakeArt.scene(320, 320, it), File(app.cacheDir, "sl$it")) }, selected = setOf(0, 1, 2, 4),
@@ -416,9 +471,9 @@ class ScreenshotsTest {
         pump(4)
     }
 
-    private fun shot(name: String) {
-        println("[$tag] $name")
-        pump()
+    private fun shot(name: String, settle: Int = 10) {
+        if (settle > 0) println("[$tag] $name")
+        pump(settle)
         val dm = ctl.get().resources.displayMetrics
         val b = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
@@ -448,7 +503,8 @@ object FakeArt {
     private val body = longArrayOf(0xFF6BAA4F, 0xFFC9573B, 0xFFE0A13A, 0xFFB98254, 0xFF4F7CAC, 0xFFB9AFCB, 0xFF8A6FB0, 0xFFD98E9B, 0xFF9AA5AE)
     private val sky = longArrayOf(0xFF26433F, 0xFFE9C46A, 0xFF7FA7B8, 0xFFB7C7A3, 0xFFDFAE8F, 0xFF394867, 0xFFA8B5C9, 0xFFEAD7C3, 0xFF5B7065)
 
-    private fun creature(c: Canvas, cx: Float, cy: Float, r: Float, k: Int) {
+    /** [loud]: 0 = its usual face, else how wide it screams. */
+    private fun creature(c: Canvas, cx: Float, cy: Float, r: Float, k: Int, loud: Float = 0f) {
         val f = p(body[k % 9])
         val ink = p(INK)
         when (k % 3) {
@@ -460,17 +516,19 @@ object FakeArt {
         }
         c.drawRoundRect(cx - r, cy - r * .9f, cx + r, cy + r, r * .8f, r * .8f, f)
         for (s in intArrayOf(-1, 1)) { c.drawCircle(cx + s * r * .38f, cy - r * .2f, r * .22f, p(0xFFFFFFFF)); c.drawCircle(cx + s * r * .34f, cy - r * .17f, r * .11f, ink) }
-        if (k % 2 == 0) c.drawOval(cx - r * .28f, cy + r * .2f, cx + r * .28f, cy + r * .65f, ink)
+        if (loud > 0) c.drawOval(cx - r * .3f, cy + r * .18f, cx + r * .3f, cy + r * (.3f + .48f * loud), ink)
+        else if (k % 2 == 0) c.drawOval(cx - r * .28f, cy + r * .2f, cx + r * .28f, cy + r * .65f, ink)
         else c.drawArc(cx - r * .4f, cy, cx + r * .4f, cy + r * .5f, 10f, 160f, false, p(INK, Paint.Style.STROKE, r * .08f))
     }
 
-    fun scene(w: Int, h: Int, k: Int): Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+    /** [t]: a moment of its hop, whole numbers are the ground. */
+    fun scene(w: Int, h: Int, k: Int, t: Float = 0f, loud: Float = 0f): Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
         val c = Canvas(b)
         val m = minOf(w, h).toFloat()
         c.drawColor(sky[k % 9].toInt())
         c.drawCircle(w * .78f, h * .2f, m * .12f, p(0x66FFFFFF))
         c.drawOval(-w * .3f, h * .68f, w * 1.3f, h * 1.5f, p(0x55202020))
-        creature(c, w * (.44f + .03f * (k % 4)), h * .52f, m * .3f, k)
+        creature(c, w * (.44f + .03f * (k % 4)) + sway(t) * m * .3f, h * .52f - hop(t) * m * .3f, m * .3f, k, loud)
     }
 
     /** 512 px, like the app's own: a cut-out, a full square or a letterboxed 16:9. */
@@ -479,7 +537,15 @@ object FakeArt {
             val s = scene(512, if (k % 3 == 0) 288 else 512, k)
             return StickerImage.compose(s, Crop(Aspect.FULL), VideoSize(s.width, s.height), false)
         }
-        val raw = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { creature(Canvas(it), 256f, 280f, 200f, k) }
+        return cutout(k)
+    }
+
+    private fun hop(t: Float) = Math.abs(Math.sin(t * Math.PI)).toFloat() * .13f
+    private fun sway(t: Float) = Math.sin(t * Math.PI).toFloat() * .08f
+
+    /** Without its background, outlined. */
+    fun cutout(k: Int, t: Float = 0f, loud: Float = 0f): Bitmap {
+        val raw = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { creature(Canvas(it), 256f + sway(t) * 200, 280f - hop(t) * 200, if (loud > 0) 185f else 200f, k, loud) }
         return Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).also { b ->
             val c = Canvas(b)
             val a = raw.extractAlpha()
