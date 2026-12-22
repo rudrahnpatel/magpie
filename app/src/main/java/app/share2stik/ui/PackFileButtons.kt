@@ -18,15 +18,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,10 +62,7 @@ private fun rememberImport(vm: PackFileViewModel): () -> Unit {
 
 @Composable
 fun ImportPackButton(modifier: Modifier = Modifier, vm: PackFileViewModel = viewModel()) {
-    OutlinedButton(onClick = rememberImport(vm), modifier = modifier.heightIn(min = 48.dp)) {
-        Icon(Icons.Outlined.FileOpen, null, Modifier.size(18.dp))
-        Text("Import a pack", Modifier.padding(start = 8.dp), maxLines = 1)
-    }
+    SideButton("Import pack", onClick = rememberImport(vm), modifier = modifier, icon = Icons.Outlined.FileOpen)
 }
 
 @Composable
@@ -76,7 +72,7 @@ fun SharePackButton(entry: Core.PackEntry, vm: PackFileViewModel = viewModel()) 
     }
 }
 
-/** Settings card: back up all packs to a file, or restore from one. */
+/** Settings rows: back up all packs to a file, or restore from one. */
 @Composable
 fun BackupSettingsRow(hasPacks: Boolean, vm: PackFileViewModel = viewModel()) {
     val app = LocalContext.current.getString(R.string.app_name)
@@ -85,23 +81,14 @@ fun BackupSettingsRow(hasPacks: Boolean, vm: PackFileViewModel = viewModel()) {
     var withVideos by rememberSaveable { mutableStateOf(false) }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(PACK_FILE_MIME)) { uri -> if (uri != null) vm.backup(uri, withVideos) }
     val restore = rememberImport(vm)
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Backup", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "Saves all packs to one file where you choose, if you like with the videos that editing needs. Uninstalling the app deletes your packs, so back up first and restore afterwards.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = { withVideos = false; asking = true },
-                    enabled = hasPacks,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) { Text("Back up", maxLines = 1) }
-                OutlinedButton(onClick = restore, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Restore", maxLines = 1) }
-            }
-        }
+    SettingLine(
+        "Back up all packs",
+        if (hasPacks) "Saves them to one file. Uninstalling the app deletes your packs, so back up first." else "No packs to back up yet.",
+        enabled = hasPacks,
+        onClick = { withVideos = false; asking = true },
+    ) { Icon(Icons.Outlined.SaveAlt, null, Modifier.size(22.dp)) }
+    SettingLine("Restore from a backup", "Brings packs back from a file.", onClick = restore) {
+        Icon(Icons.Outlined.FileOpen, null, Modifier.size(22.dp))
     }
     if (asking) BackupDialog(
         vm, withVideos, { withVideos = it }, onDismiss = { asking = false },
@@ -123,29 +110,32 @@ private fun BackupDialog(vm: PackFileViewModel, withVideos: Boolean, onVideos: (
         onDismissRequest = onDismiss,
         title = { Text("Back up all packs") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().toggleable(withVideos, enabled = can, role = Role.Checkbox, onValueChange = onVideos).heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = withVideos, onCheckedChange = null, enabled = can)
-                    Column(Modifier.padding(start = 12.dp)) {
-                        Text("Include videos for editing", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            if (s == null) "Counting…" else PackFileLogic.videosChoice(s),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            val scroll = rememberScrollState()
+            Column(
+                Modifier.scrollStateBar(scroll, MaterialTheme.colorScheme.outline).verticalScroll(scroll).padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // The one choice here: a tile of its own, with what it adds.
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = MaterialTheme.shapes.medium) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(withVideos, enabled = can, role = Role.Checkbox, onValueChange = onVideos)
+                            .heightIn(min = Magpie.Touch).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = withVideos, onCheckedChange = null, enabled = can)
+                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Include videos for editing", style = MaterialTheme.typography.titleSmall)
+                            Quiet(if (s == null) "Counting…" else PackFileLogic.videosChoice(s))
+                        }
                     }
                 }
-                if (can) Text(
-                    if (withVideos) "Stickers can be edited after a restore just like now."
-                    else "Without them the stickers come back, but can't be fully edited. Tick this if you're about to uninstall the app or change phones.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
                 if (s != null) Text(
                     "Backup size: about ${PackFileLogic.size(s.bytes + if (withVideos) s.projectsBytes else 0)}",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (can) Remark(
+                    if (withVideos) "Stickers can be edited after a restore just like now."
+                    else "Without them the stickers come back, but can't be fully edited. Tick this if you're about to uninstall the app or change phones.",
                 )
             }
         },

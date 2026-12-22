@@ -4,10 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,7 +49,7 @@ fun UpdatePrompt() {
                         TextButton(onClick = { Updater.skip(ctx, s.offer) }) { Text("Skip this version") }
                     }
                 },
-                confirm = { Button(onClick = { Updater.download(ctx, s.offer) }) { Text("Update") } },
+                confirm = { MainButton("Update", onClick = { Updater.download(ctx, s.offer) }) },
                 dismiss = { TextButton(onClick = Updater::later) { Text("Later") } },
             )
         }
@@ -83,14 +83,14 @@ fun UpdatePrompt() {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
-            confirm = { Button(onClick = { Updater.install(ctx) }) { Text("Install") } },
+            confirm = { MainButton("Install", onClick = { Updater.install(ctx) }) },
             dismiss = { TextButton(onClick = Updater::later) { Text("Later") } },
         )
         is UpdateState.Failed -> if (s.offer != null) {
             UpdateDialog(
                 s.offer,
                 body = { Text(s.message, color = MaterialTheme.colorScheme.error) },
-                confirm = { Button(onClick = { Updater.download(ctx, s.offer) }) { Text("Retry") } },
+                confirm = { MainButton("Retry", onClick = { Updater.download(ctx, s.offer) }) },
                 dismiss = { TextButton(onClick = Updater::later) { Text("Later") } },
             )
         }
@@ -116,7 +116,11 @@ private fun UpdateDialog(
 
 @Composable
 private fun Notes(offer: UpdateOffer) {
-    Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val scroll = rememberScrollState()
+    Column(
+        Modifier.heightIn(max = 280.dp).scrollStateBar(scroll, MaterialTheme.colorScheme.outline).verticalScroll(scroll).padding(end = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
             "You have ${Updater.currentVersionLabel()}.",
             style = MaterialTheme.typography.bodySmall,

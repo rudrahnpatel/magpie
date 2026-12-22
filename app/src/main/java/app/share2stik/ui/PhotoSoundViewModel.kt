@@ -590,7 +590,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
 
                 val fillers = if (edit != null) edit.fillers else if (quickAdd) fillersNeeded(haveInPack, 1) else 0
                 val variants = if (fillers > 0) {
-                    stage("Making Quick-add fillers…")
+                    stage("Making the copies…")
                     log.step("fillers") {
                         withContext(Dispatchers.Default) {
                             val seen = mutableSetOf(image.readBytes().contentHashCode())

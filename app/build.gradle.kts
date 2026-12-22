@@ -79,6 +79,20 @@ android {
         buildConfig = true
     }
 
+    // ScreenshotsTest draws the real screens when -Pmagpie.shots=DIR is set; it needs the resources
+    // and the Rust core built for this computer (cd core && cargo build --release).
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all { t ->
+            (project.findProperty("magpie.shots") as String?)?.let {
+                t.systemProperty("magpie.shots", it)
+                t.jvmArgs("-Djava.library.path=${rootProject.file("core/target/release")}")
+                t.maxHeapSize = "2g"
+                t.outputs.upToDateWhen { false }
+            }
+        }
+    }
+
     packaging {
         // youtubedl-android runs python/ffmpeg from nativeLibraryDir: they must be extracted.
         jniLibs.useLegacyPackaging = true

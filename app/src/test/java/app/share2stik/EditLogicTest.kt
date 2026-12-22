@@ -14,7 +14,6 @@ import app.share2stik.ui.editWay
 import app.share2stik.ui.fillersNeeded
 import app.share2stik.ui.oldClipNote
 import app.share2stik.ui.parseEmojis
-import app.share2stik.ui.stickerTiles
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -151,11 +150,5 @@ class EditLogicTest {
         assertEquals(listOf("❤️"), parseEmojis("❤️"))
         assertTrue(parseEmojis("abc 1, ").isEmpty())
         assertFalse(parseEmojis("👍").isEmpty())
-    }
-
-    @Test
-    fun tilesFillTheRow() {
-        assertEquals(3 to 96, stickerTiles(304)) // a pack card on a 360 dp phone
-        for (w in 200..900 step 7) stickerTiles(w).let { (n, side) -> assertTrue(side >= 96 && n * side + 8 * (n - 1) <= w) }
     }
 }

@@ -25,8 +25,6 @@ import kotlin.math.ceil
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -78,7 +76,7 @@ fun ClipSelector(
             Modifier
                 .fillMaxWidth()
                 .height(76.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .semantics { contentDescription = "Clip selector: drag the edges to trim, drag the middle to move" }
                 .pointerInput(duration, span) {
                     var handle = Core.Handle.MOVE
@@ -178,10 +176,7 @@ fun ClipSelector(
             if (replay != null) {
                 // Darkens the thumbnails under it first, or the line gets lost in a bright picture.
                 val gh = stripH * 0.5f
-                drawRect(
-                    Brush.verticalGradient(listOf(Color.Transparent, colors.background.copy(alpha = 0.6f)), stripH - gh, stripH),
-                    Offset(0f, stripH - gh), Size(w, gh),
-                )
+                drawRect(colors.background.copy(alpha = 0.5f), Offset(0f, stripH - gh), Size(w, gh))
                 drawReplay(replay, windowStart, span, stripH - 3f, gh, colors.onSurface)
             }
             drawRect(colors.primary, Offset(sx, 0f), Size(ex - sx, 3f))

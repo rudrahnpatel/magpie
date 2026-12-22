@@ -1,103 +1,58 @@
 package app.share2stik.ui
 
+import android.os.SystemClock
 import android.view.ViewGroup
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
-import android.graphics.drawable.Animatable
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.Drawable
-import android.os.Build
-import android.widget.ImageView
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import app.share2stik.media.AnimatedSticker
-import app.share2stik.media.Aspect
-import app.share2stik.media.Crop
-import app.share2stik.media.StickerImage
-import app.share2stik.media.VideoSize
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.math.roundToInt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import android.os.SystemClock
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.runtime.produceState
-import app.share2stik.Prefs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,20 +61,21 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import app.share2stik.Prefs
 import app.share2stik.core.Core
+import app.share2stik.media.AnimatedSticker
+import app.share2stik.media.Crop
 import app.share2stik.wa.WhatsApp
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-const val FAVOURITE_HINT = "In WhatsApp, long-press the sticker → Add to favourites."
+const val FAVOURITE_HINT = "In WhatsApp, hold the sticker and choose Add to favourites."
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
-    val message by vm.message.collectAsStateWithLifecycle()
-    val snack = remember { SnackbarHostState() }
-    LaunchedEffect(message) { message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
-
+    val snack = rememberMessages(vm)
     val title = when (editor) {
         // A section shows where it sits first ("12:03–12:13 of 24:51 · Title"): long titles get cut at the end.
         is Editor.Ready -> editor.auto?.title ?: if (editor.edit != null) "Edit · " + (editor.media.title ?: "sticker") else (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
@@ -127,16 +83,10 @@ fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
         else -> "New sticker"
     }
     Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = { vm.cancel() }) { Icon(Icons.Outlined.Close, "Close") } },
-                title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
+        topBar = { ScreenBar(title, onLeave = vm::cancel, close = true) },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
-        Box(Modifier.fillMaxSize().padding(pad)) {
+        Box(Modifier.fillMaxSize().padding(top = pad.calculateTopPadding())) {
             when (editor) {
                 is Editor.Preparing -> Preparing(editor, vm)
                 is Editor.Failed -> Failed(editor, vm, onSettings)
@@ -160,34 +110,24 @@ private fun Preparing(s: Editor.Preparing, vm: MainViewModel) {
         }
     }
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = if (debug) Arrangement.Top else Arrangement.Center,
     ) {
-        if (debug) Spacer(Modifier.height(8.dp))
-        Text(s.stage, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(14.dp))
+        Text(s.stage, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            s.progress?.let { "${(it * 100).toInt()}%" } ?: "$elapsed s",
+            Modifier.padding(top = 4.dp, bottom = 14.dp), style = MaterialTheme.typography.displayLarge,
+        )
         LinearProgressIndicator(
             progress = { s.progress ?: 0f },
             modifier = Modifier.fillMaxWidth(),
             drawStopIndicator = {},
             gapSize = 0.dp,
         )
-        Text(
-            buildString {
-                if (s.progress != null && s.detail == null) append("${(s.progress * 100).toInt()}%")
-                s.detail?.let { append(it) }
-                if (isNotEmpty()) append(" · ")
-                append("${elapsed} s")
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
+        Quiet(listOfNotNull(s.detail, "$elapsed s".takeIf { s.progress != null }).joinToString(" · "), Modifier.padding(top = 8.dp), maxLines = 2)
         if (s.canCancel) {
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = { vm.cancel() }) { Text("Cancel") }
+            SideButton("Cancel", vm::cancel)
         }
         if (debug) {
             log?.let {
@@ -220,18 +160,18 @@ private fun Failed(s: Editor.Failed, vm: MainViewModel, onSettings: () -> Unit) 
     val debug by Prefs.debug.collectAsStateWithLifecycle()
     val log by vm.log.collectAsStateWithLifecycle()
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = if (debug) Arrangement.Top else Arrangement.Center,
     ) {
-        Text(s.title, style = MaterialTheme.typography.titleMedium)
+        Text(s.title, style = MaterialTheme.typography.displaySmall)
         Spacer(Modifier.height(8.dp))
-        Text(s.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(s.message, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(20.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (s.retry != null) Button(onClick = s.retry) { Text("Try again") }
-            if (s.suggestUpdate) FilledTonalButton(onClick = { vm.updateYtDlp(then = s.retry) }) { Text("Update yt-dlp") }
-            if (s.networkHint) FilledTonalButton(onClick = onSettings) { Text("Settings") }
-            TextButton(onClick = { vm.cancel() }) { Text("Close") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Magpie.Gap), verticalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
+            if (s.retry != null) MainButton("Try again", s.retry)
+            if (s.suggestUpdate) SideButton("Update yt-dlp", { vm.updateYtDlp(then = s.retry) })
+            if (s.networkHint) SideButton("Settings", onSettings)
+            SideButton("Close", vm::cancel)
         }
         if (debug) {
             Spacer(Modifier.height(16.dp))
@@ -249,13 +189,11 @@ private fun clock(t: Double): String {
     return String.format(Locale.ROOT, "%d:%02d.%d", ms / 60000, (ms / 1000) % 60, (ms % 1000) / 100)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     val ctx = LocalContext.current
     val packs by vm.packs.collectAsStateWithLifecycle()
     val strip by vm.filmstrip.collectAsStateWithLifecycle()
-    val limits = Core.limits
 
     // Player for the preview; "Play clip" loops the selection with sound.
     val player = remember(s.media.video) {
@@ -316,292 +254,135 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     // A stored piece shows the times of the video it came from.
     val origin = if (edit != null) s.origin else 0.0
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        s.editNote?.let {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
-                Text(it, Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
-        }
-        // Video, large, with the crop box on top.
-        Box(
-            Modifier.fillMaxWidth().height(300.dp).clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-            contentAlignment = Alignment.Center,
-        ) {
-            val v = s.video
-            val ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f
-            // The whole frame, letterboxed (never filled/cropped), so the crop box maps 1:1 onto it.
-            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            val (fw, fh) = StickerImage.fitInside(maxWidth.value, maxHeight.value, ratio)
-            Box(Modifier.size(fw.dp, fh.dp)) {
-                AndroidView(
-                    factory = { c ->
-                        PlayerView(c).apply {
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                            this.player = player
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
-            }
-            }
-        }
-        // Crop shape
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Aspect.entries.forEach { a ->
-                FilterChip(
-                    selected = s.crop.aspect == a,
-                    onClick = { vm.setCrop(Crop(a)) },
-                    label = { Text(a.label) },
-                )
-            }
-        }
-
-        // Selection
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(onClick = { playing = !playing }) {
-                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, null)
-                Spacer(Modifier.width(6.dp))
-                Text(if (playing) "Stop" else "Play clip")
-            }
-            Spacer(Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(secs(s.range.length), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                Text(
-                    "${clock(origin + s.range.start)} – ${clock(origin + s.range.end)} · max ${limits.maxClipS.toInt()} s",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        ClipSelector(
-            peaks = s.peaks,
-            duration = s.duration,
-            range = s.range,
-            playhead = playhead,
-            onChange = { a, b, h -> vm.adjust(a, b, h) },
-            strip = strip,
-            onWindow = { ws, span -> vm.loadFilmstrip(ws, span, 8) },
-            replay = s.replay?.graph,
-        )
-        s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
-
-        // Sticker: kind, live preview, motion / frame
-        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    SegmentedButton(
-                        selected = s.animated, onClick = { vm.setAnimated(true) },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2), enabled = s.video != null,
-                    ) { Text("Animated") }
-                    SegmentedButton(
-                        selected = !s.animated, onClick = { vm.setAnimated(false) },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    ) { Text("Still") }
-                }
-                RemoveBgRow(s, vm)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(116.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val v = s.variants
-                        // The chosen stop if it's done, else the nearest finished one while it encodes.
-                        val shown = v.results[s.motionStop] ?: v.results.minByOrNull { kotlin.math.abs(it.key - s.motionStop) }?.value
-                        when {
-                            s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(4.dp))
-                            s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(4.dp))
-                            else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                        }
-                        if (s.animated && v.results[s.motionStop] == null && v.error == null && s.motionStop !in v.failed) {
-                            CircularProgressIndicator(
-                                Modifier.align(Alignment.BottomEnd).padding(6.dp).size(14.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val v = s.video
+    MakeLayout(
+        Modifier, ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f,
+        shapes = Shapes(s.crop.aspect, enabled = v != null && !s.saving) { vm.setCrop(Crop(it)) },
+        stage = {
+            AndroidView(
+                factory = { c ->
+                    PlayerView(c).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        this.player = player
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        if (s.animated) {
-                            Text("Smooth ↔ Sharp", style = MaterialTheme.typography.titleSmall)
-                            Slider(
-                                value = s.motionStop.toFloat(),
-                                onValueChange = { vm.setMotion(it.roundToInt()) },
-                                valueRange = 0f..(AnimatedSticker.FPS_STOPS.size - 1).toFloat(),
-                                steps = AnimatedSticker.FPS_STOPS.size - 2,
-                            )
-                            StopTicks(s.variants, s.motionStop)
-                            val v = s.variants
-                            val done = v.results[s.motionStop]
-                            val failed = v.failed[s.motionStop]
-                            val proxyP by vm.proxyProgress.collectAsState().value.collectAsState()
-                            val fps = AnimatedSticker.FPS_STOPS[s.motionStop]
-                            val fallback = if (failed != null) vm.fallbackStop(s)?.let { AnimatedSticker.FPS_STOPS[it] } else null
-                            Text(
-                                when {
-                                    v.error != null -> v.error
-                                    failed != null -> "$failed: saving uses ${fallback ?: "a lower"} fps"
-                                    done != null -> (if (s.autoMotion) "Auto · " else "") + done.label() + " ✓"
-                                    v.estimates[s.motionStop] != null -> v.estimates.getValue(s.motionStop)
-                                    v.stage == "Optimizing video…" -> "Optimizing video… ${(proxyP * 100).roundToInt()}%"
-                                    else -> v.stage ?: ""
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                // Only a real failure is red; a soft picture or a fallback fps is just a note.
-                                color = if (v.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
-                            if (failed == null && q != null && q < 30) {
-                                Text(
-                                    if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "Soft picture at $fps fps; a lower fps is sharper"
-                                    else "Soft picture; a shorter clip is sharper",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        } else {
-                            Text("Frame at ${clock(origin + s.frameTime)}", style = MaterialTheme.typography.titleSmall)
-                            if (s.range.length > 0.05) {
-                                Slider(
-                                    value = s.frameTime.toFloat(),
-                                    onValueChange = { vm.setFrame(it.toDouble()) },
-                                    valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Pack
-        if (edit != null) EditNote(edit, s.animated)
-        if (!inPlace) {
-            PackPicker(kindPacks, s.animated, adding, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
-            if (!fits) {
-                Text(
-                    "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-        if (quickAddApplies) {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Quick add", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "WhatsApp needs 3 stickers per pack. Fill the gap with $fillers " +
-                                (if (fillers == 1) "copy" else "copies") + (if (s.animated) " of this clip" else " using nearby frames") +
-                                ", so you can add it now. New stickers replace fillers later.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Switch(checked = quickAdd, onCheckedChange = { quickAdd = it })
-                }
-            }
-        }
-
-        Button(
-            onClick = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both) },
-            enabled = !s.saving && fits && !(moving && edit.mustStay),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) {
-            if (s.saving) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                Spacer(Modifier.width(10.dp))
-                Text(s.savingStage ?: "Making sticker…")
-            } else {
-                Text(if (edit != null) "Save changes" else if (both) "Make 2 stickers" else if (s.animated) "Make animated sticker" else "Make sticker")
-            }
-        }
-        DebugPanelIfOn(vm)
-        Spacer(Modifier.height(16.dp))
-    }
-}
-
-/** Plays an animated WebP (API 28+); older phones show its first frame. */
-@Composable
-fun AnimatedWebp(file: File, modifier: Modifier = Modifier) {
-    val drawable by produceState<Drawable?>(null, file) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= 28) ImageDecoder.decodeDrawable(ImageDecoder.createSource(file))
-                else BitmapDrawable(null, BitmapFactory.decodeFile(file.absolutePath))
-            }.getOrNull()
-        }
-    }
-    AndroidView(
-        factory = { c -> ImageView(c).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
-        update = { iv ->
-            iv.setImageDrawable(drawable)
-            (drawable as? Animatable)?.start()
+                },
+                modifier = Modifier.fillMaxSize(),
+                onRelease = { it.player = null },
+            )
+            if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
         },
-        modifier = modifier,
-    )
+        bar = {
+            if (edit != null) EditNote(edit, s.animated)
+            SaveBar(
+                pack = if (inPlace) null else chosen?.pack?.name ?: newName.trim().ifEmpty { "New pack" }, onPack = { picking = true },
+                note = if (fits) null else "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.", problem = true,
+                button = if (edit != null) "Save changes" else if (both) "Make 2 stickers" else "Make sticker",
+                enabled = fits && !(moving && edit.mustStay), busy = if (s.saving) s.savingStage ?: "Making the sticker…" else null,
+                onSave = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both) },
+            )
+        },
+    ) {
+        s.editNote?.let { Remark(it) }
+        ClipHead(playing, { playing = !playing }, s.range, origin)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ClipSelector(
+                peaks = s.peaks,
+                duration = s.duration,
+                range = s.range,
+                playhead = playhead,
+                onChange = { a, b, h -> vm.adjust(a, b, h) },
+                strip = strip,
+                onWindow = { ws, span -> vm.loadFilmstrip(ws, span, 8) },
+                replay = s.replay?.graph,
+            )
+            s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
+        }
+        Segments(listOf(true to "Animated", false to "Still"), s.animated, vm::setAnimated, enabled = { !s.saving && (!it || v != null) })
+        StickerPreview(s, vm, origin)
+        LookTiles(s, vm)
+        if (quickAddApplies) CopiesSwitch(fillers, quickAdd, !s.saving) { quickAdd = it }
+        DebugPanelIfOn(vm)
+    }
+    if (picking) PackSheet(kindPacks, s.animated, adding, packChoice, { packChoice = it }, newName, { newName = it }) { picking = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Over a clip selector: play it, how long it is, and where it sits. Shared with Photo + sound. */
 @Composable
-private fun PackPicker(
-    packs: List<Core.PackEntry>,
-    animated: Boolean,
-    /** How many places the pack must have. */
-    need: Int,
-    choice: String?,
-    onChoose: (String?) -> Unit,
-    newName: String,
-    onNewName: (String) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    val chosen = packs.firstOrNull { it.pack.identifier == choice }
-    val kind = if (animated) "animated" else "still"
-    val label = chosen?.let { "${it.pack.name} (${it.status.count})" } ?: "New $kind pack"
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
-            OutlinedTextField(
-                value = label,
-                onValueChange = {},
-                readOnly = true,
-                label = { Text("Save to $kind pack") },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-            )
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.exposedDropdownSize()) {
-                packs.forEach { e ->
-                    val full = e.status.free < need
-                    DropdownMenuItem(
-                        text = { Text("${e.pack.name} (${e.status.count})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        enabled = !full,
-                        onClick = { onChoose(e.pack.identifier); open = false },
-                    )
-                }
-                DropdownMenuItem(text = { Text("New $kind pack") }, onClick = { onChoose(null); open = false })
+internal fun ClipHead(playing: Boolean, onPlay: () -> Unit, range: Core.Range, origin: Double) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(secs(range.length), style = MaterialTheme.typography.headlineMedium)
+            Quiet("${clock(origin + range.start)} – ${clock(origin + range.end)} · up to ${Core.limits.maxClipS.toInt()} s")
+        }
+        SideButton(if (playing) "Stop" else "Play clip", onPlay, icon = if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow)
+    }
+}
+
+/** The sticker as it will be sent, and what decides how it looks in motion or which frame it is. */
+@Composable
+private fun StickerPreview(s: Editor.Ready, vm: MainViewModel, origin: Double) {
+    val v = s.variants
+    val c = MaterialTheme.colorScheme
+    val done = v.results[s.motionStop]
+    val failed = v.failed[s.motionStop]
+    val fps = AnimatedSticker.FPS_STOPS[s.motionStop]
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(116.dp).clip(Magpie.Talking).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+            // The chosen stop if it's done, else the nearest finished one while it encodes.
+            val shown = done ?: v.results.minByOrNull { abs(it.key - s.motionStop) }?.value
+            when {
+                s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(8.dp))
+                s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(8.dp))
+                else -> CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+            }
+            if (s.animated && done == null && v.error == null && failed == null) {
+                CircularProgressIndicator(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(14.dp), strokeWidth = 2.dp)
             }
         }
-        if (chosen == null) {
-            OutlinedTextField(
-                value = newName,
-                onValueChange = { onNewName(it.take(60)) },
-                label = { Text("Pack name (optional)") },
-                placeholder = { Text("My sounds ${packs.size + 1}") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
+            if (s.animated) {
+                val built by vm.proxyProgress.collectAsState().value.collectAsState()
+                val fallback = if (failed != null) vm.fallbackStop(s)?.let { AnimatedSticker.FPS_STOPS[it] } else null
+                Text(if (done != null) "${done.fps} fps, ${done.bytes / 1024} KB" else "$fps fps", style = MaterialTheme.typography.titleMedium)
+                Quiet(
+                    when {
+                        v.error != null -> v.error
+                        failed != null -> "$failed: it will be saved at ${fallback ?: "a lower"} fps."
+                        done != null -> "Ready. WhatsApp allows 500 KB."
+                        v.estimates[s.motionStop] != null -> v.estimates.getValue(s.motionStop)
+                        v.stage == "Optimizing video…" -> "Getting the video ready… ${(built * 100).roundToInt()}%"
+                        else -> v.stage ?: "Making the sticker…"
+                    },
+                    // Only a real failure is red; a soft picture or a lower fps is just a note.
+                    error = v.error != null,
+                )
+                val q = done?.rung?.q ?: v.estimateQ[s.motionStop]
+                if (failed == null && q != null && q < 30) {
+                    Quiet(if (s.motionStop < AnimatedSticker.FPS_STOPS.lastIndex) "The picture is soft; a lower fps is sharper." else "The picture is soft; a shorter clip is sharper.")
+                }
+            } else {
+                Text("Frame at ${clock(origin + s.frameTime)}", style = MaterialTheme.typography.titleMedium)
+                if (s.range.length > 0.05) Slider(
+                    value = s.frameTime.toFloat(),
+                    onValueChange = { vm.setFrame(it.toDouble()) },
+                    valueRange = s.range.start.toFloat()..s.range.end.toFloat(),
+                )
+            }
         }
+    }
+    if (s.animated) Fold("Smooth or sharp", if (s.autoMotion) "Auto: the smoothest that still looks good" else "$fps fps, set by you") {
+        Slider(
+            value = s.motionStop.toFloat(),
+            onValueChange = { vm.setMotion(it.roundToInt()) },
+            valueRange = 0f..(AnimatedSticker.FPS_STOPS.size - 1).toFloat(),
+            steps = AnimatedSticker.FPS_STOPS.size - 2,
+        )
+        StopTicks(v, s.motionStop)
+        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) { Quiet("Smoother"); Quiet("Sharper") }
+        if (done != null) Quiet("Detail ${done.rung.detail}, quality ${done.rung.q}")
     }
 }
 
@@ -613,13 +394,13 @@ internal fun EditNote(edit: EditTarget, animated: Boolean) {
     Text(
         when {
             !moving -> "Replaces the sticker in “${edit.packName}”." +
-                when (edit.fillers) { 0 -> ""; 1 -> " Its filler is remade too."; else -> " Its ${edit.fillers} fillers are remade too." }
+                when (edit.fillers) { 0 -> ""; 1 -> " Its copy changes too."; else -> " Its ${edit.fillers} copies change too." }
             edit.mustStay -> "“${edit.packName}” holds only $was stickers and is in WhatsApp, where it needs at least 3. " +
                 "Add another sticker to it before changing this one's kind."
             else -> "“${edit.packName}” holds only $was stickers. Pick ${if (animated) "an animated" else "a still"} pack: " +
-                "the sticker moves there" + if (edit.fillers > 0) " and its fillers are deleted." else "."
+                "the sticker moves there" + if (edit.fillers > 0) " and its copies are deleted." else "."
         },
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.bodySmall,
         color = if (moving && edit.mustStay) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -635,83 +416,55 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
     val sticker = pack.stickers.firstOrNull { it.id == s.result.stickerId }
     val player = rememberSoundPlayer()
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (sticker != null && pack.animated) {
-                AnimatedWebp(
-                    vm.imageFile(pack.identifier, sticker.imageFile),
-                    Modifier.size(112.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainer),
-                )
-                Spacer(Modifier.width(14.dp))
-            } else if (sticker != null) {
-                StickerThumb(
-                    vm.imageFile(pack.identifier, sticker.imageFile), pack.imageDataVersion, false,
-                    player.playingId == sticker.id, size = 112,
-                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).then(
-                        Modifier.background(MaterialTheme.colorScheme.surfaceContainer)
-                    ),
-                )
-                Spacer(Modifier.width(14.dp))
-            }
-            Column(Modifier.weight(1f)) {
-                Text(if (s.edited) "Updated in ${pack.name}" else "Saved to ${pack.name}", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    buildString {
-                        append("${status.count} sound${if (status.count == 1) "" else "s"} in the pack")
-                        if (s.result.variantsAdded > 0) append(if (s.edited) " · ${s.result.variantsAdded} filler remade" else " (${s.result.variantsAdded} filler)")
-                        if (s.result.variantsRemoved > 0) append(" · replaced a filler")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (sticker?.soundFile != null) {
-                    TextButton(onClick = { vm.soundFile(pack.identifier, sticker.soundFile)?.let { player.toggle(sticker.id, it) } }) {
-                        Text(if (player.playingId == sticker.id) "Stop" else "Play sound")
-                    }
+    val sound = sticker?.soundFile?.let { vm.soundFile(pack.identifier, it) }
+    val playing = sticker != null && player.playingId == sticker.id
+    val content = @Composable { m: Modifier ->
+        Column(
+            m.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+            Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+        ) {
+            if (sticker != null) Box(
+                Modifier.size(224.dp).clip(if (sticker.soundFile != null) Magpie.Talking else Magpie.Silent).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clickable(enabled = sound != null, onClickLabel = if (playing) "Stop" else "Play") { sound?.let { player.toggle(sticker.id, it) } },
+            ) { StickerPicture(vm.imageFile(pack.identifier, sticker.imageFile), pack.imageDataVersion, moving = pack.animated, Modifier.fillMaxSize().padding(16.dp)) }
+            if (sound != null) SideButton(if (playing) "Stop" else "Play sound", { player.toggle(sticker.id, sound) }, icon = if (playing) Icons.Filled.Stop else Icons.Filled.PlayArrow)
+            Text(if (s.edited) "Updated in ${pack.name}" else "Saved in ${pack.name}", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Quiet(
+                packLine(Core.PackEntry(pack, status)) + when {
+                    s.edited || s.result.variantsRemoved == 0 -> ""
+                    else -> ". It took a copy's place."
+                },
+                align = TextAlign.Center,
+            )
+            s.note?.let { Remark(it) }
+            DebugPanelIfOn(vm)
+        }
+    }
+    val bar = @Composable { m: Modifier ->
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = Magpie.Pane, modifier = m) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(Magpie.Edge), Arrangement.spacedBy(10.dp)) {
+                when {
+                    status.needsMore > 0 || status.issues.isNotEmpty() -> PackNote(status)
+                    s.edited && pack.addedToWhatsApp -> Quiet("WhatsApp shows the old sticker until you update the pack.")
+                    else -> Quiet(FAVOURITE_HINT)
+                }
+                // Here sending is the next step, the first time or not.
+                if (status.ready) MainButton(if (pack.addedToWhatsApp) "Update in WhatsApp" else "Add to WhatsApp", { add(pack.identifier, pack.name) }, Modifier.fillMaxWidth())
+                s.alsoChanged?.let { (id, name) -> SideButton("Update “$name” in WhatsApp", { add(id, name) }, Modifier.fillMaxWidth()) }
+                TileRow {
+                    ActionTile(Icons.Outlined.Share, "Share as audio", { s.soundFile?.let { WhatsApp.shareAudio(ctx, it, s.title) } }, Modifier.weight(1f), enabled = s.soundFile?.exists() == true)
+                    ActionTile(Icons.Outlined.Check, "Done", vm::closeEditor, Modifier.weight(1f))
                 }
             }
         }
-
-        s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (s.edited && pack.addedToWhatsApp) {
-            Text("WhatsApp still shows the old sticker until you update the pack there.", style = MaterialTheme.typography.bodyMedium)
-        }
-        Button(
-            onClick = { add(pack.identifier, pack.name) },
-            enabled = status.ready,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text(if (pack.addedToWhatsApp) "Update in WhatsApp" else "Add to WhatsApp") }
-        when {
-            status.needsMore > 0 -> Text(
-                "Add ${status.needsMore} more sound${if (status.needsMore == 1) "" else "s"} to send this pack to WhatsApp.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            status.issues.isNotEmpty() -> Text(status.issues.first(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            else -> Text(FAVOURITE_HINT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-
-        s.alsoChanged?.let { (id, name) ->
-            FilledTonalButton(onClick = { add(id, name) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Update “$name” in WhatsApp", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        OutlinedButton(
-            onClick = { s.soundFile?.let { WhatsApp.shareAudio(ctx, it, s.title) } },
-            enabled = s.soundFile?.exists() == true,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Share as audio") }
-        Text(
-            "Sends just this clip as a voice/audio message: works right away, no pack needed.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { vm.closeEditor() }, modifier = Modifier.align(Alignment.End)) { Text("Done") }
-        DebugPanelIfOn(vm)
+    }
+    // On its side the phone has no height for both: the sticker left, what's next right.
+    if (LocalConfiguration.current.screenHeightDp < 480) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.Bottom) {
+        content(Modifier.weight(1f).fillMaxHeight())
+        bar(Modifier.weight(1f))
+    } else Column(Modifier.fillMaxSize()) {
+        content(Modifier.weight(1f).fillMaxWidth())
+        bar(Modifier)
     }
 }
 
@@ -724,21 +477,21 @@ private fun DebugPanelIfOn(vm: MainViewModel) {
     if (debug && l != null) LiveLogPanel(l, Modifier.fillMaxWidth(), height = 220.dp)
 }
 
-/** fps under each slider stop; a tick on the ones already encoded (moving there is instant). */
+/** The fps under each slider stop; a tick on the ones already made (moving there is instant), a cross on those that can't fit. */
 @Composable
 private fun StopTicks(v: Editor.Variants, selected: Int) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+    val c = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         AnimatedSticker.FPS_STOPS.forEachIndexed { i, fps ->
             val ready = i in v.results
-            Text(
-                (if (ready) "✓" else if (i in v.failed) "×" else "") + fps,
-                style = MaterialTheme.typography.labelSmall,
-                color = when {
-                    i == selected -> MaterialTheme.colorScheme.primary
-                    ready -> MaterialTheme.colorScheme.onSurface
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                },
-            )
+            val ink = if (i == selected || ready) c.onSurface else c.onSurfaceVariant
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("$fps", style = MaterialTheme.typography.labelSmall, color = ink)
+                Box(Modifier.size(14.dp)) {
+                    if (ready) Icon(Icons.Outlined.Check, "Ready", Modifier.size(14.dp), tint = ink)
+                    else if (i in v.failed) Icon(Icons.Outlined.Close, "Doesn't fit", Modifier.size(14.dp), tint = ink)
+                }
+            }
         }
     }
 }

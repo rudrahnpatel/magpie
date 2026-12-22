@@ -5,47 +5,28 @@ import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -57,20 +38,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -80,7 +58,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.share2stik.Prefs
 import app.share2stik.core.SectionCore
 import app.share2stik.media.JobLog
@@ -149,7 +126,6 @@ private fun previewPlayer(ctx: android.content.Context, p: SectionCore.Preview):
         }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -245,47 +221,18 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Close") } },
-                title = {
-                    Column {
-                        Text("Pick a part", maxLines = 1)
-                        Text(
-                            probe.title ?: "Long video",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-    ) { pad ->
-        val scroll = rememberScrollState()
-        Column(
-            Modifier.fillMaxSize().padding(pad).imePadding()
-                .scrollStateBar(scroll, MaterialTheme.colorScheme.outline)
-                .verticalScroll(scroll)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                if (probe.isLive) "This is a live stream."
-                else "This video is ${duration?.let { Sections.clock(it) } ?: "long"}. Pick up to ${limits.maxWindowS.toInt()} s and only that part is downloaded.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    val plan = SectionCore.plan(start, end, duration)
+    val startTyped = SectionCore.parseTimestamp(startText)
+    val endTyped = SectionCore.parseTimestamp(endText)
+    val valid = startTyped != null && endTyped != null && endTyped > startTyped
 
+    Scaffold(topBar = { ScreenBar("Pick a part", onClose, close = true, subtitle = probe.title ?: "Long video") }) { pad ->
+        MakeLayout(
+            modifier = Modifier.padding(top = pad.calculateTopPadding()),
+            ratio = 16f / 9f,
+            shapes = null,
             // Preview: the stream, or the thumbnail when it can't play.
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-                contentAlignment = Alignment.Center,
-            ) {
+            stage = {
                 if (player != null && state !is PreviewState.Failed) {
                     AndroidView(
                         factory = { c ->
@@ -297,61 +244,95 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
+                        // The picture is put away while the keyboard is up.
+                        onRelease = { it.player = null },
                     )
                     if (state == PreviewState.Loading) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 3.dp)
                 } else {
-                    thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                    thumb?.let { Image(it.asImageBitmap(), "Video thumbnail", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                 }
-            }
-            (state as? PreviewState.Failed)?.let { f ->
-                Text(
-                    if (probe.isLive) "Live streams can't be cut here. Try again once the stream has ended."
-                    else "The preview can't play here (${f.why}). Type the start and end below instead.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (!probe.isLive) {
-                if (player != null && state == PreviewState.Ready) {
-                    // Transport + scrub bar with the marked window under it.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        FilledTonalIconButton(onClick = { if (playing) player.pause() else player.play() }) {
-                            Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "Pause" else "Play")
-                        }
-                        Spacer(Modifier.width(10.dp))
+            },
+            bar = {
+                if (probe.isLive) {
+                    MainButton("Close", onClose, Modifier.fillMaxWidth())
+                } else {
+                    if (!valid) {
+                        Quiet("Times look like 1:23 or 1:02:03, and end comes after start.", error = true)
+                    } else Column {
                         Text(
-                            Sections.clock(position) + (duration?.let { " / " + Sections.clock(it) } ?: ""),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                    val max = (duration ?: (position + 60.0)).toFloat().coerceAtLeast(1f)
-                    Column {
-                        replay?.let { ReplayTimeline(it, max.toDouble(), replayTrack) }
-                        Slider(
-                            value = position.toFloat().coerceIn(0f, max),
-                            onValueChange = { v ->
-                                position = v.toDouble()
-                                player.seekTo((v * 1000).toLong())
+                            buildString {
+                                append("${(plan.end - plan.start).toInt()} s · ${Sections.clock(plan.start)}–${Sections.clock(plan.end)}")
+                                if (endTyped != null && endTyped - start > limits.maxWindowS) append(" (capped at ${limits.maxWindowS.toInt()} s)")
                             },
-                            valueRange = 0f..max,
+                            style = MaterialTheme.typography.titleSmall,
                         )
-                        WindowStrip(start, end, max.toDouble(), Modifier.fillMaxWidth().padding(horizontal = if (replay != null) TRACK_INSET else 10.dp).height(6.dp))
+                        Quiet(
+                            "Downloads ${(plan.dlEnd - plan.dlStart).toInt()} s, with a little spare on each side" +
+                                (duration?.let { ", not all ${Sections.clock(it)}" } ?: "") + ".",
+                        )
                     }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilledTonalButton(onClick = {
-                            val s = position
-                            val keep = end - start
-                            setWindow(s, if (end > s && keep <= limits.maxWindowS) s + keep else null)
-                        }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Mark start here", maxLines = 1) }
-                        OutlinedButton(onClick = {
-                            val e = position
-                            if (e <= start) setWindow((e - limits.defaultWindowS).coerceAtLeast(0.0), e) else setWindow(start, e)
-                        }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Mark end here", maxLines = 1) }
+                    MainButton(
+                        "Download this part",
+                        {
+                            player?.pause()
+                            req.answer(Sections.Choice.Window(plan.start, plan.end))
+                        },
+                        Modifier.fillMaxWidth(),
+                        enabled = valid,
+                    )
+                }
+            },
+        ) {
+            if (probe.isLive) {
+                Remark("This is a live stream, which can't be cut here. Try again once it has ended.")
+            } else {
+                Quiet("Pick up to ${limits.maxWindowS.toInt()} s. Only that part is downloaded.")
+                (state as? PreviewState.Failed)?.let { f ->
+                    Remark("The preview can't play here (${f.why}). Type the start and end below instead.")
+                }
+
+                if (player != null && state == PreviewState.Ready) {
+                    // Transport + scrub bar with the marked window under it, then marking.
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            FilledTonalIconButton(onClick = { if (playing) player.pause() else player.play() }, modifier = Modifier.size(Magpie.Touch)) {
+                                Icon(if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (playing) "Pause" else "Play")
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                Sections.clock(position) + (duration?.let { " / " + Sections.clock(it) } ?: ""),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                            )
+                        }
+                        val max = (duration ?: (position + 60.0)).toFloat().coerceAtLeast(1f)
+                        Column {
+                            replay?.let { ReplayTimeline(it, max.toDouble(), replayTrack) }
+                            Slider(
+                                value = position.toFloat().coerceIn(0f, max),
+                                onValueChange = { v ->
+                                    position = v.toDouble()
+                                    player.seekTo((v * 1000).toLong())
+                                },
+                                valueRange = 0f..max,
+                            )
+                            WindowStrip(start, end, max.toDouble(), Modifier.fillMaxWidth().padding(horizontal = if (replay != null) TRACK_INSET else 10.dp).height(6.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
+                            SideButton("Start here", {
+                                val s = position
+                                val keep = end - start
+                                setWindow(s, if (end > s && keep <= limits.maxWindowS) s + keep else null)
+                            }, Modifier.weight(1f))
+                            SideButton("End here", {
+                                val e = position
+                                if (e <= start) setWindow((e - limits.defaultWindowS).coerceAtLeast(0.0), e) else setWindow(start, e)
+                            }, Modifier.weight(1f))
+                        }
                     }
                 }
 
-                if (replay != null) {
+                if (replay != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Without a preview there's no scrub bar to draw it over: the graph on its own.
                     if (player == null || state != PreviewState.Ready) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val total = duration ?: replay.end
@@ -365,9 +346,7 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                 }
 
                 // Typed times (also the only way when the preview can't play).
-                val startTyped = SectionCore.parseTimestamp(startText)
-                val endTyped = SectionCore.parseTimestamp(endText)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
                     OutlinedTextField(
                         value = startText,
                         onValueChange = { t ->
@@ -402,42 +381,17 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                         modifier = Modifier.weight(1f),
                     )
                 }
-
-                val plan = SectionCore.plan(start, end, duration)
-                val valid = startTyped != null && endTyped != null && endTyped > startTyped
-                Text(
-                    if (!valid) "Times look like 1:23 or 1:02:03, and End comes after Start."
-                    else buildString {
-                        append("Clip ${Sections.clock(plan.start)}–${Sections.clock(plan.end)} (${(plan.end - plan.start).toInt()} s")
-                        if (endTyped != null && endTyped - start > limits.maxWindowS) append(", capped at ${limits.maxWindowS.toInt()} s")
-                        append("). Downloads ${(plan.dlEnd - plan.dlStart).toInt()} s with a little extra on each side")
-                        duration?.let { append(", not the whole ${Sections.clock(it)}") }
-                        append(".")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                )
-                Button(
-                    onClick = {
-                        player?.pause()
-                        req.answer(Sections.Choice.Window(plan.start, plan.end))
-                    },
-                    enabled = valid,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("Download this part") }
-                TextButton(
-                    onClick = {
+                SideButton(
+                    "Download the whole video",
+                    {
                         player?.pause()
                         req.answer(Sections.Choice.Whole)
                     },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) { Text("Download whole video anyway") }
-            } else {
-                OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+                    Modifier.fillMaxWidth(),
+                )
             }
             val debug by Prefs.debug.collectAsStateWithLifecycle()
             if (debug && log != null) LiveLogPanel(log, Modifier.fillMaxWidth(), height = 220.dp)
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -467,22 +421,4 @@ private fun WindowStrip(start: Double, end: Double, total: Double, modifier: Mod
         val x1 = (end / total).coerceIn(0.0, 1.0).toFloat() * size.width
         drawRoundRect(window, topLeft = Offset(x0, 0f), size = Size((x1 - x0).coerceAtLeast(3.dp.toPx()), size.height), cornerRadius = r)
     }
-}
-
-/** Slim themed scrollbar for a verticalScroll column: ~4 px thumb, quiet colour, no track. Apply before verticalScroll. */
-private fun Modifier.scrollStateBar(state: ScrollState, color: Color): Modifier = drawWithContent {
-    drawContent()
-    val max = state.maxValue
-    if (max <= 0 || max == Int.MAX_VALUE) return@drawWithContent
-    val viewport = size.height
-    val content = viewport + max
-    val thumbH = (viewport * viewport / content).coerceAtLeast(24.dp.toPx())
-    val y = (viewport - thumbH) * (state.value.toFloat() / max)
-    val w = 4.dp.toPx()
-    drawRoundRect(
-        color.copy(alpha = if (state.isScrollInProgress) 0.8f else 0.45f),
-        topLeft = Offset(size.width - w - 3.dp.toPx(), y),
-        size = Size(w, thumbH),
-        cornerRadius = CornerRadius(w / 2),
-    )
 }

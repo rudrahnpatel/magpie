@@ -1,4 +1,4 @@
 <resources>
-    <color name="bg">#FF101314</color>
-    <color name="accent">#FF25D0A0</color>
+    <!-- The same as Palette.Ground in ui/Theme.kt: what shows before Compose draws. -->
+    <color name="bg">#FF0D1117</color>
 </resources>

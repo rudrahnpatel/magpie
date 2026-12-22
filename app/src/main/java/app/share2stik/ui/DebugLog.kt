@@ -40,9 +40,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.share2stik.Paths
 import app.share2stik.media.JobLog
@@ -67,9 +68,10 @@ fun LiveLogPanel(log: JobLog, modifier: Modifier = Modifier, height: Dp? = 260.d
 /**
  * Monospace, scrolling log with its own themed scrollbar, Copy and Share. Follows new lines
  * while scrolled to the bottom; scrolling up stops following until you return to the end.
+ *
+ * [height] null = fill the panel (give the panel a bounded height).
  */
 @Composable
-/** [height] null = fill the panel (give the panel a bounded height). */
 fun LogPanel(lines: List<String>, fullText: () -> String, title: String, modifier: Modifier = Modifier, height: Dp? = 260.dp) {
     val ctx = LocalContext.current
     val state = rememberLazyListState()
@@ -84,6 +86,7 @@ fun LogPanel(lines: List<String>, fullText: () -> String, title: String, modifie
         if (follow && lines.isNotEmpty()) state.scrollToItem(lines.size - 1)
     }
     val colors = MaterialTheme.colorScheme
+    val mono = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal)
     Column(
         modifier.clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerLowest),
     ) {
@@ -92,12 +95,14 @@ fun LogPanel(lines: List<String>, fullText: () -> String, title: String, modifie
                 "Debug log · ${lines.size} lines",
                 style = MaterialTheme.typography.labelMedium,
                 color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { copyText(ctx, fullText()) }, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { copyText(ctx, fullText()) }) {
                 Icon(Icons.Outlined.ContentCopy, "Copy log", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
-            IconButton(onClick = { shareText(ctx, fullText(), title) }, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { shareText(ctx, fullText(), title) }) {
                 Icon(Icons.Outlined.Share, "Share log", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
         }
@@ -111,9 +116,7 @@ fun LogPanel(lines: List<String>, fullText: () -> String, title: String, modifie
                 val err = l.contains(" ytdlp! ") || l.contains(" error ") || l.contains(" update! ") || l.contains("✗")
                 Text(
                     l,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
+                    style = mono,
                     color = if (err) colors.error else colors.onSurface.copy(alpha = 0.85f),
                 )
             }

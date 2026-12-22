@@ -4,44 +4,37 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,114 +42,62 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.share2stik.core.Core
 
-private const val GAP = 8
-/** Two 48 dp buttons side by side; three tiles fit a pack card on a 360 dp phone. */
-private const val MIN_TILE = 96
-
-/** Tiles per row and their side for a grid [width] dp wide: as many as fit at [MIN_TILE], stretched to fill it. */
-internal fun stickerTiles(width: Int): Pair<Int, Int> {
-    val n = ((width + GAP) / (MIN_TILE + GAP)).coerceAtLeast(1)
-    return n to (width - GAP * (n - 1)) / n
+/**
+ * What can be done to a sticker, for the whole screen: the pencil edits, a cut-out's second button puts
+ * its background back, holding opens the sheet with everything else. The pencil opens the editor at
+ * once when the sticker's source is stored; otherwise the sheet, which says what is still possible.
+ */
+class StickerActions internal constructor(private val sheet: MutableState<String?>, private val flip: MutableState<String?>, private val openEditor: (EditTarget) -> Unit, private val vm: MainViewModel) {
+    fun open(entry: Core.PackEntry, s: Core.Sticker) { sheet.value = key(entry, s) }
+    fun flip(entry: Core.PackEntry, s: Core.Sticker) { flip.value = key(entry, s) }
+    fun edit(entry: Core.PackEntry, s: Core.Sticker) {
+        if (s.editWay() == EditWay.PROJECT) openEditor(vm.target(entry, s)) else open(entry, s)
+    }
 }
 
-/**
- * A pack's stickers: tap plays, the pencil edits, a cut-out's second button puts its background
- * back, long-press opens the sheet with everything else. The pencil opens the editor at once when
- * the sticker's source is stored; otherwise the sheet, which says what is still possible.
- */
-@OptIn(ExperimentalFoundationApi::class)
+private fun key(e: Core.PackEntry, s: Core.Sticker) = "${e.pack.identifier}/${s.id}"
+
+private fun List<Core.PackEntry>.find(key: String?): Pair<Core.PackEntry, Core.Sticker>? {
+    if (key == null) return null
+    val e = firstOrNull { key.startsWith(it.pack.identifier + "/") } ?: return null
+    return e.pack.stickers.firstOrNull { key(e, it) == key }?.let { e to it }
+}
+
+/** Put once per screen: it also shows the sheet and the dialogs. */
 @Composable
-fun StickerGrid(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlayer, onEditPhoto: (EditTarget) -> Unit) {
-    val p = entry.pack
-    var sheet by rememberSaveable { mutableStateOf<String?>(null) }
-    var flip by rememberSaveable { mutableStateOf<String?>(null) }
+fun rememberStickerActions(vm: MainViewModel, packs: List<Core.PackEntry>, onEditPhoto: (EditTarget) -> Unit): StickerActions {
+    val sheet = rememberSaveable { mutableStateOf<String?>(null) }
+    val flip = rememberSaveable { mutableStateOf<String?>(null) }
     var pickFor by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        val s = p.stickers.firstOrNull { it.id == pickFor }
+        val at = packs.find(pickFor)
         pickFor = null
-        if (uri != null && s != null) vm.openAgain(vm.target(entry, s, again = true), uri)
+        if (uri != null && at != null) vm.openAgain(vm.target(at.first, at.second, again = true), uri)
     }
     val open = { t: EditTarget -> if (t.settings?.photo != null) onEditPhoto(t) else vm.openEdit(t) }
 
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val (cols, side) = stickerTiles(maxWidth.value.toInt())
-        Column(verticalArrangement = Arrangement.spacedBy(GAP.dp)) {
-            p.stickers.chunked(cols).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(GAP.dp)) {
-                    row.forEach { s ->
-                        // A filler is a copy: its buttons act on the sticker it copies.
-                        val real = p.stickers.firstOrNull { it.id == s.variantOf } ?: s
-                        Box(Modifier.size(side.dp)) {
-                            StickerThumb(
-                                file = vm.imageFile(p.identifier, s.imageFile),
-                                version = p.imageDataVersion,
-                                variant = s.variantOf != null,
-                                playing = player.playingId == s.id,
-                                size = side,
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { s.soundFile?.let { f -> vm.soundFile(p.identifier, f)?.let { player.toggle(s.id, it) } } },
-                                    onLongClick = { sheet = s.id },
-                                    onLongClickLabel = "Emoji, pack, delete",
-                                ),
-                            )
-                            if (real.cutout && real.editWay() == EditWay.PROJECT) {
-                                TileButton(Icons.Outlined.Wallpaper, "Restore background", Alignment.BottomStart, Modifier.align(Alignment.BottomStart)) {
-                                    player.stop()
-                                    flip = real.id
-                                }
-                            }
-                            TileButton(Icons.Outlined.Edit, "Edit sticker", Alignment.BottomEnd, Modifier.align(Alignment.BottomEnd)) {
-                                player.stop()
-                                if (real.editWay() == EditWay.PROJECT) open(vm.target(entry, real)) else sheet = real.id
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Text(
-        "Tap to play · hold for emoji, pack and delete",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-
-    p.stickers.firstOrNull { it.id == sheet }?.let { s ->
+    packs.find(sheet.value)?.let { (entry, s) ->
         StickerSheet(
             entry, s, vm,
-            onEdit = { sheet = null; open(vm.target(entry, s)) },
-            onFlip = { sheet = null; flip = s.id },
-            onAgain = { sheet = null; vm.downloadAgain(vm.target(entry, s, again = true)) },
+            onEdit = { sheet.value = null; open(vm.target(entry, s)) },
+            onFlip = { sheet.value = null; flip.value = key(entry, s) },
+            onAgain = { sheet.value = null; vm.downloadAgain(vm.target(entry, s, again = true)) },
             onPick = {
-                sheet = null
-                pickFor = s.id
+                sheet.value = null
+                pickFor = key(entry, s)
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
             },
-            onClose = { sheet = null },
+            onClose = { sheet.value = null },
         )
     }
-    p.stickers.firstOrNull { it.id == flip }?.let { s ->
-        FlipDialog(entry, s, onClose = { flip = null }) { keepBoth -> flip = null; vm.flipBackground(vm.target(entry, s), !s.cutout, keepBoth) }
+    packs.find(flip.value)?.let { (entry, s) ->
+        FlipDialog(entry, s, onClose = { flip.value = null }) { keepBoth -> flip.value = null; vm.flipBackground(vm.target(entry, s), !s.cutout, keepBoth) }
     }
-}
-
-/** A 48 dp touch target in a tile's corner around a smaller round badge. */
-@Composable
-private fun TileButton(icon: ImageVector, label: String, corner: Alignment, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.size(48.dp).clickable(onClickLabel = label, role = Role.Button, onClick = onClick), contentAlignment = corner) {
-        Icon(
-            icon, label,
-            Modifier.padding(5.dp).size(28.dp).background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f), CircleShape).padding(6.dp),
-            tint = MaterialTheme.colorScheme.onSurface,
-        )
-    }
+    return remember(onEditPhoto) { StickerActions(sheet, flip, open, vm) }
 }
 
 /** One-tap background change: replace the sticker, or keep both next to each other. */
@@ -165,6 +106,7 @@ private fun FlipDialog(entry: Core.PackEntry, s: Core.Sticker, onClose: () -> Un
     val full = entry.status.free < 1
     AlertDialog(
         onDismissRequest = onClose,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer, // a step under its buttons
         title = { Text(if (s.cutout) "Restore the background?" else "Remove the background?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -172,8 +114,8 @@ private fun FlipDialog(entry: Core.PackEntry, s: Core.Sticker, onClose: () -> Un
                     "Makes the sticker again with the same crop, clip and sound." +
                         if (full) " “${entry.pack.name}” is full, so it can only replace this one." else "",
                 )
-                Button(onClick = { onGo(false) }, modifier = Modifier.fillMaxWidth()) { Text("Replace this sticker") }
-                FilledTonalButton(onClick = { onGo(true) }, enabled = !full, modifier = Modifier.fillMaxWidth()) { Text("Keep both") }
+                MainButton("Replace this sticker", { onGo(false) }, Modifier.fillMaxWidth())
+                SideButton("Keep both", { onGo(true) }, Modifier.fillMaxWidth(), enabled = !full)
             }
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Cancel") } },
@@ -189,25 +131,28 @@ private fun StickerSheet(
 ) {
     val p = entry.pack
     var confirmDelete by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding()
-                .padding(horizontal = 20.dp).padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = Magpie.Edge).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                StickerThumb(vm.imageFile(p.identifier, s.imageFile), p.imageDataVersion, s.variantOf != null, false, size = 72)
-                Spacer(Modifier.width(12.dp))
-                Text(s.title ?: "Sticker", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                StickerThumb(vm.imageFile(p.identifier, s.imageFile), p.imageDataVersion, copy = s.variantOf != null, size = 112.dp, hasSound = s.soundFile != null)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(s.title ?: "Sticker", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Quiet(p.name, maxLines = 1)
+                }
             }
             if (p.stickers.any { it.id == s.variantOf }) {
-                Note("A filler: a copy that makes up the 3 stickers WhatsApp needs. It changes with its original and gives way to new stickers.")
+                Text("This is a copy of another sticker in the pack. WhatsApp only takes packs of 3 or more, so copies fill the gap. When you add a new sticker, it takes a copy's place. Edit the original and its copies change too.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 EditSection(s, onEdit, onFlip, onAgain, onPick)
                 EmojiRow(s) { vm.setEmojis(p.identifier, s.id, it); onClose() }
                 MoveRow(entry, s, vm, onClose)
             }
-            OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth().heightIn(min = Magpie.Touch)) {
                 Text("Delete sticker", color = MaterialTheme.colorScheme.error)
             }
         }
@@ -217,14 +162,11 @@ private fun StickerSheet(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete this sticker?") },
             text = { Text(s.title ?: "Sound sticker") },
-            confirmButton = { TextButton(onClick = { confirmDelete = false; onClose(); vm.deleteSticker(p.identifier, s.id) }) { Text("Delete") } },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onClose(); vm.deleteSticker(p.identifier, s.id) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
     }
 }
-
-@Composable
-private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 /** What can still be done to the picture and the clip, by what is known about the sticker. */
 @Composable
@@ -236,21 +178,24 @@ private fun EditSection(s: Core.Sticker, onEdit: () -> Unit, onFlip: () -> Unit,
         "Saving replaces this sticker."
     when (s.editWay()) {
         EditWay.PROJECT -> {
-            Button(onEdit, wide) { Text("Edit") }
-            if (s.project?.settings?.optString("kind") != "photo") {
-                FilledTonalButton(onFlip, wide) { Text(if (s.cutout) "Restore background" else "Remove background") }
+            val video = s.project?.settings?.optString("kind") != "photo"
+            TileRow {
+                ActionTile(Icons.Outlined.Edit, "Edit", onEdit, Modifier.weight(1f), main = true)
+                if (video) ActionTile(
+                    if (s.cutout) Icons.Outlined.Wallpaper else Icons.Outlined.ContentCut, if (s.cutout) "Restore background" else "Remove background", onFlip, Modifier.weight(1f),
+                )
             }
         }
         EditWay.LINK -> {
-            Note(again + "It can be downloaded again" + (if (s.cutout) " to bring the background back. " else ". ") + then)
-            Button(onAgain, wide) { Text("Download again and edit") }
-            FilledTonalButton(onPick, wide) { Text("Pick the video from the phone") }
+            Quiet(again + "It can be downloaded again" + (if (s.cutout) " to bring the background back. " else ". ") + then)
+            MainButton("Download again and edit", onAgain, wide)
+            SideButton("Pick the video from the phone", onPick, wide)
         }
         EditWay.PICK -> {
-            Note(again + "It has no link, so it can only be edited if you still have the video on the phone. " + then)
-            Button(onPick, wide) { Text("Pick the original video") }
+            Quiet(again + "It has no link, so it can only be edited if you still have the video on the phone. " + then)
+            MainButton("Pick the original video", onPick, wide)
         }
-        EditWay.NONE -> Note("This sticker can't be re-edited: its photo wasn't kept. You can still change its emoji or move it.")
+        EditWay.NONE -> Quiet("This sticker can't be re-edited: its photo wasn't kept. You can still change its emoji or move it.")
     }
 }
 
@@ -280,7 +225,7 @@ private fun MoveRow(entry: Core.PackEntry, s: Core.Sticker, vm: MainViewModel, o
     Column {
         Text("Move to another ${if (p.animated) "animated" else "still"} pack", style = MaterialTheme.typography.titleSmall)
         if (vm.target(entry, s).mustStay) {
-            Note("“${p.name}” is in WhatsApp and needs at least 3 stickers, so this one has to stay.")
+            Quiet("“${p.name}” is in WhatsApp and needs at least 3 stickers, so this one has to stay.")
         } else {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 others.forEach { e ->

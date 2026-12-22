@@ -1,10 +1,12 @@
 package app.share2stik.ui
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -22,11 +25,13 @@ class MainActivity : ComponentActivity() {
     private val packFiles: PackFileViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // The app is always dark, whatever the phone's theme: light bar icons.
+        val dark = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(dark, dark)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
         setContent {
-            Share2stikTheme {
+            MagpieTheme {
                 // A link that turned out to be a photo post (no video): Photo + sound takes it from here.
                 LaunchedEffect(Unit) { vm.photoPosts.collect { photoVm.openPost(it) } }
                 LaunchedEffect(Unit) { packFiles.imported.collect { vm.refresh(); vm.say(it) } }
@@ -36,14 +41,26 @@ class MainActivity : ComponentActivity() {
                 val section by vm.sectionPicker.request.collectAsStateWithLifecycle()
                 val log by vm.log.collectAsStateWithLifecycle()
                 var settings by rememberSaveable { mutableStateOf(false) }
+                var openPack by rememberSaveable { mutableStateOf<String?>(null) }
+                val packs by vm.packs.collectAsStateWithLifecycle()
+                val home = editor is Editor.Closed && photo == null
+                // Keeps the scroll positions of home and a pack while an editor covers them.
+                val kept = rememberSaveableStateHolder()
                 BackHandler(enabled = settings) { settings = false }
+                BackHandler(enabled = !settings && home && openPack != null) { openPack = null }
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
                 BackHandler(enabled = !settings && photo != null) { if (photo?.post?.editing != null) photoVm.doneEditing() else photoVm.close() }
                 when {
                     packFile is PackFileViewModel.State.Preview -> PackFileScreen(packFiles, packFile as PackFileViewModel.State.Preview)
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
-                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto, onEditPhoto = { photoVm.openEdit(it) })
+                    editor is Editor.Closed -> {
+                        val pack = packs.firstOrNull { it.pack.identifier == openPack }
+                        kept.SaveableStateProvider(pack?.pack?.identifier ?: "home") {
+                            if (pack != null) PackScreen(vm, pack, onBack = { openPack = null }, onEditPhoto = photoVm::openEdit)
+                            else LibraryScreen(vm, onSettings = { settings = true }, onOpenPack = { openPack = it }, onPhoto = ::openPhoto, onEditPhoto = photoVm::openEdit)
+                        }
+                    }
                     section != null -> SectionPickerScreen(section!!, log, onClose = { vm.cancel() })
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }

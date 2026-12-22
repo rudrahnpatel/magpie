@@ -7,8 +7,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,16 +75,16 @@ internal fun DrawScope.drawReplay(g: Replay, fromS: Double, spanS: Double, botto
 fun ReplayRow(s: ReplayState, range: Core.Range, onNext: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text("Most replayed", style = MaterialTheme.typography.bodyMedium)
+            Text("Most replayed", style = MaterialTheme.typography.titleSmall)
             Text(replayNote(s, range), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         val next = s.next() ?: return@Row
         val n = s.graph.peaks.size
-        FilledTonalButton(
-            onClick = onNext,
+        SideButton(
+            if (n > 1) "Next peak" else "Go to peak", onNext,
+            Modifier.semantics { contentDescription = "Move the clip to a most replayed part, ${next + 1} of $n" },
             enabled = n > 1 || !s.isAt(range),
-            modifier = Modifier.semantics { contentDescription = "Move the clip to a most replayed part, ${next + 1} of $n" },
-        ) { Text(if (n > 1) "Next peak" else "Go to peak", maxLines = 1) }
+        )
     }
 }
 
@@ -104,7 +104,7 @@ fun ReplayChips(g: Replay, start: Double, end: Double, clipS: Double, onPick: (R
     if (g.peaks.isEmpty()) return
     val rough = g.step > clipS
     Column {
-        Text("Most replayed parts", style = MaterialTheme.typography.bodyMedium)
+        Text("Most replayed parts", style = MaterialTheme.typography.titleSmall)
         if (rough) {
             Text(
                 "Approximate: the graph has one point per ${g.step.toInt()} s.",
@@ -118,6 +118,9 @@ fun ReplayChips(g: Replay, start: Double, end: Double, clipS: Double, onPick: (R
                     selected = abs(p.window.start - start) < 0.5 && abs(p.window.end - end) < 0.5,
                     onClick = { onPick(p) },
                     label = { Text(time, maxLines = 1) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer, selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
                     modifier = Modifier.semantics { contentDescription = "Most replayed part at $time" },
                 )
             }

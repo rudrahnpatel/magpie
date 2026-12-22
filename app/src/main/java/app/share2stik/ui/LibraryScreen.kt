@@ -1,44 +1,39 @@
 package app.share2stik.ui
 
-import android.graphics.BitmapFactory
-import android.media.MediaPlayer
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileRenameOutline
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,276 +47,207 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.share2stik.R
 import app.share2stik.core.Core
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.File
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** Home: every pack as a shelf of its stickers, and the ways to make a new one at the bottom. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.net.Uri) -> Unit = {}, onEditPhoto: (EditTarget) -> Unit = {}) {
+fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onOpenPack: (String) -> Unit, onPhoto: (Uri) -> Unit, onEditPhoto: (EditTarget) -> Unit) {
     val packs by vm.packs.collectAsStateWithLifecycle()
-    val message by vm.message.collectAsStateWithLifecycle()
-    val snack = remember { SnackbarHostState() }
-    LaunchedEffect(message) {
-        message?.let { snack.showSnackbar(it); vm.consumeMessage() }
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.openLocal(uri)
-    }
-    val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) onPhoto(uri) }
-    val pickPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+    val snack = rememberMessages(vm)
     val addToWhatsApp = rememberAddToWhatsApp(vm)
     val player = rememberSoundPlayer()
-    var menu by remember { mutableStateOf(false) }
-    var about by remember { mutableStateOf(false) }
+    val actions = rememberStickerActions(vm, packs, onEditPhoto)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Magpie") },
-                actions = {
-                    IconButton(onClick = pick) { Icon(Icons.Outlined.VideoLibrary, "Pick a video") }
-                    IconButton(onClick = pickPhoto) { Icon(Icons.Outlined.AddPhotoAlternate, "Photo + sound") }
-                    IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("New animated pack") }, onClick = { menu = false; vm.createPack(null, true) })
-                            DropdownMenuItem(text = { Text("New still pack") }, onClick = { menu = false; vm.createPack(null, false) })
-                            DropdownMenuItem(text = { Text("About") }, onClick = { menu = false; about = true })
-                        }
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (packs.isNotEmpty()) { MagpieMark(48.dp); Spacer(Modifier.width(10.dp)) }
+                        Text("Magpie", style = MaterialTheme.typography.headlineLarge)
                     }
                 },
+                actions = { IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
+        bottomBar = { CreateDock(vm, onPhoto) },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
-        if (packs.isEmpty()) {
-            Column(
-                Modifier.fillMaxSize().padding(pad).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    "Share a reel or YouTube video to Magpie, or pick a video from your phone. Or put a sound on a photo.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (packs.isEmpty()) EmptyLibrary(Modifier.padding(pad))
+        else LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(bottom = 4.dp)) {
+            item(key = "head") { PacksHead(vm) }
+            items(packs, key = { it.pack.identifier }) { e ->
+                Shelf(
+                    e, vm, player, actions, onOpen = { player.stop(); onOpenPack(e.pack.identifier) },
+                    onSend = { addToWhatsApp(e.pack.identifier, e.pack.name) }, Modifier.animateItem(),
                 )
-                Spacer(Modifier.size(16.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                    Button(onClick = pick) { Text("Pick a video") }
-                    androidx.compose.material3.FilledTonalButton(onClick = pickPhoto) { Text("Photo + sound") }
-                    ImportPackButton()
-                }
-            }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().padding(pad),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item { ImportPackButton() }
-                items(packs, key = { it.pack.identifier }) { entry ->
-                    PackCard(
-                        entry, vm, player,
-                        onAdd = { addToWhatsApp(entry.pack.identifier, entry.pack.name) },
-                        onEditPhoto = onEditPhoto,
-                        modifier = Modifier.animateItem(),
-                    )
-                }
-                item { Spacer(Modifier.size(24.dp)) }
             }
         }
     }
+}
 
-    if (about) {
-        AlertDialog(
-            onDismissRequest = { about = false },
-            title = { Text("Magpie") },
-            text = {
-                Text(
-                    "Makes WhatsApp sound stickers from shared videos.\n\n" +
-                        "Sticker sounds need WhatsApp 2.26.48.10 or newer.\n" +
-                        "yt-dlp: ${vm.ytDlpVersion.value ?: "not read yet"}"
-                )
-            },
-            confirmButton = { TextButton(onClick = { about = false }) { Text("OK") } },
-        )
+/** Shows the app's messages in a snackbar. */
+@Composable
+fun rememberMessages(vm: MainViewModel): SnackbarHostState {
+    val message by vm.message.collectAsStateWithLifecycle()
+    val snack = remember { SnackbarHostState() }
+    LaunchedEffect(message) { message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
+    return snack
+}
+
+/** The bird, white and teal; its black is the dark surface behind it, so it's never tinted. */
+@Composable
+fun MagpieMark(size: Dp, modifier: Modifier = Modifier) = Image(painterResource(R.drawable.magpie_mark), null, modifier.size(size))
+
+@Composable
+private fun PacksHead(vm: MainViewModel) {
+    var asking by rememberSaveable { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = Magpie.Edge).padding(bottom = 10.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(Magpie.Gap), Alignment.CenterVertically) {
+        SideButton("New pack", { asking = true }, Modifier.weight(1f).fillMaxHeight(), icon = Icons.Outlined.Add)
+        ImportPackButton(Modifier.weight(1f).fillMaxHeight())
+    }
+    if (asking) NewPackDialog(onClose = { asking = false }) { name, animated -> asking = false; vm.createPack(name.trim().ifEmpty { null }, animated) }
+}
+
+@Composable
+private fun NewPackDialog(onClose: () -> Unit, onMake: (String, Boolean) -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var animated by rememberSaveable { mutableStateOf(true) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("New pack") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name (optional)") })
+                Segments(listOf(true to "Animated", false to "Still"), animated, { animated = it })
+                Quiet("A WhatsApp pack holds one kind only.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { onMake(name, animated) }) { Text("Make pack") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/** What stands between a pack and WhatsApp, or what its copies are; null when there's nothing to say. */
+internal fun packNote(st: Core.Status): String? = when {
+    st.needsMore > 0 -> "WhatsApp needs 3 stickers in a pack: ${st.needsMore} more to go."
+    st.issues.isNotEmpty() -> st.issues.first()
+    st.variants > 0 -> "Copies make up the 3 WhatsApp needs. New stickers replace them."
+    else -> null
+}
+
+private val Core.Status.broken get() = needsMore == 0 && issues.isNotEmpty()
+
+@Composable
+private fun Shelf(e: Core.PackEntry, vm: MainViewModel, player: SoundPlayer, actions: StickerActions, onOpen: () -> Unit, onSend: () -> Unit, modifier: Modifier) {
+    val p = e.pack
+    Column(modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = "Open ${p.name}", onClick = onOpen).padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(p.name, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Quiet(packLine(e), Modifier.weight(1f, fill = false), maxLines = 1)
+                    if (p.addedToWhatsApp) InWhatsApp()
+                }
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (p.stickers.isEmpty()) {
+            Box(
+                Modifier.padding(horizontal = Magpie.Edge).fillMaxWidth().heightIn(min = 96.dp).border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, Magpie.Silent).padding(16.dp),
+                Alignment.Center,
+            ) { Quiet("Empty. Choose this pack when you make a sticker.", align = TextAlign.Center) }
+        } else LazyRow(contentPadding = PaddingValues(horizontal = Magpie.Edge), horizontalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
+            items(p.stickers, key = { it.id }) { s -> StickerTile(e, s, vm, player, actions, Modifier.width(TILE).animateItem()) }
+        }
+        PackSend(e, onSend, Modifier.padding(start = 20.dp, end = Magpie.Edge, top = 10.dp))
+    }
+}
+
+/** The pack's note and, once the pack can go there, its button to WhatsApp. */
+@Composable
+private fun PackSend(e: Core.PackEntry, onSend: () -> Unit, modifier: Modifier) {
+    val note = packNote(e.status)
+    if (note == null && !e.status.ready) return
+    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        PackNote(e.status, Modifier.weight(1f))
+        if (e.status.ready) SendButton(e.pack.addedToWhatsApp, onSend)
     }
 }
 
 @Composable
-private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlayer, onAdd: () -> Unit, onEditPhoto: (EditTarget) -> Unit, modifier: Modifier) {
-    val p = entry.pack
-    val st = entry.status
-    var confirmDeletePack by remember { mutableStateOf(false) }
-    var rename by remember { mutableStateOf(false) }
+internal fun PackNote(st: Core.Status, modifier: Modifier = Modifier) = Quiet(packNote(st).orEmpty(), modifier, error = st.broken)
 
-    Card(
-        modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = MaterialTheme.shapes.large,
+/** Sending a pack the first time is the thing to do; sending it again is there when it's wanted. */
+@Composable
+internal fun SendButton(again: Boolean, onSend: () -> Unit, modifier: Modifier = Modifier) =
+    if (again) SideButton("Update in WhatsApp", onSend, modifier) else MainButton("Add to WhatsApp", onSend, modifier)
+
+/** Wing blue's only job. */
+@Composable
+internal fun InWhatsApp() {
+    val c = MaterialTheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Check, null, Modifier.size(16.dp).background(c.tertiaryContainer, CircleShape).padding(2.dp), tint = c.onTertiaryContainer)
+        Text("In WhatsApp", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = c.tertiary, maxLines = 1)
+    }
+}
+
+/** No stickers yet: how the first one is made. The buttons for it are the same dock as always. */
+@Composable
+private fun EmptyLibrary(modifier: Modifier) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+        Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        buildString {
-                            append(if (p.animated) "Animated · " else "Still · ")
-                            append("${st.count} sticker${if (st.count == 1) "" else "s"}")
-                            if (st.variants > 0) append(" · ${st.variants} filler")
-                            if (p.addedToWhatsApp) append(" · in WhatsApp")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                SharePackButton(entry)
-                IconButton(onClick = { rename = true }) { Icon(Icons.Outlined.DriveFileRenameOutline, "Edit pack") }
-                IconButton(onClick = { confirmDeletePack = true }) { Icon(Icons.Outlined.Delete, "Delete pack") }
-            }
-            if (p.stickers.isNotEmpty()) {
-                Spacer(Modifier.size(12.dp))
-                StickerGrid(entry, vm, player, onEditPhoto)
-            }
-            Spacer(Modifier.size(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onAdd, enabled = st.ready) {
-                    Text(if (p.addedToWhatsApp) "Update in WhatsApp" else "Add to WhatsApp")
-                }
-                Spacer(Modifier.width(12.dp))
-                val note = when {
-                    st.needsMore > 0 -> "Add ${st.needsMore} more sound${if (st.needsMore == 1) "" else "s"} to send this pack to WhatsApp"
-                    st.issues.isNotEmpty() -> st.issues.first()
-                    else -> null
-                }
-                if (note != null) {
-                    Text(
-                        note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (st.issues.isNotEmpty() && st.needsMore == 0) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+        MagpieMark(136.dp)
+        Text("Make your first sticker", style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.Top) {
+            Step("Open a reel on Instagram", Modifier.weight(1f)) { StepIcon(Icons.Outlined.SmartDisplay) }
+            StepArrow()
+            Step("Tap Share", Modifier.weight(1f)) { StepIcon(Icons.Outlined.Share) }
+            StepArrow()
+            Step("Choose Magpie", Modifier.weight(1f)) { MagpieMark(48.dp) }
         }
-    }
-
-    if (confirmDeletePack) {
-        AlertDialog(
-            onDismissRequest = { confirmDeletePack = false },
-            title = { Text("Delete “${p.name}”?") },
-            text = { Text("Its ${st.count} stickers are deleted here. If the pack is in WhatsApp, remove it there too.") },
-            confirmButton = { TextButton(onClick = { confirmDeletePack = false; vm.deletePack(p.identifier) }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDeletePack = false }) { Text("Cancel") } },
-        )
-    }
-    if (rename) {
-        var text by remember { mutableStateOf(p.name) }
-        var pub by remember { mutableStateOf(if (p.publisherCustom) p.publisher else "") }
-        AlertDialog(
-            onDismissRequest = { rename = false },
-            title = { Text("Edit pack") },
-            text = {
-                Column {
-                    OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Name") })
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        pub, { pub = it }, singleLine = true, label = { Text("Publisher") },
-                        placeholder = { Text(if (p.publisherCustom) "Settings name or pack name" else p.publisher, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingText = { Text("Shown under the name in WhatsApp. Empty: the Settings name, or the pack name. Letters, digits, space and _ - . , '") },
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { rename = false; vm.editPack(p.identifier, text, pub) }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { rename = false }) { Text("Cancel") } },
-        )
+        Quiet("YouTube works the same way. If a friend sent you a pack, import it.", align = TextAlign.Center)
+        ImportPackButton()
     }
 }
 
 @Composable
-fun StickerThumb(file: File, version: Long, variant: Boolean, playing: Boolean, modifier: Modifier = Modifier, size: Int = 76) {
-    val bmp by produceState<ImageBitmap?>(null, file, version) {
-        value = withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull() }
-    }
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        modifier
-            .size(size.dp)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .then(if (playing) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
-    ) {
-        bmp?.let { Image(it, null, Modifier.fillMaxSize().padding(4.dp)) }
-        if (playing) {
-            Icon(
-                Icons.AutoMirrored.Outlined.VolumeUp, "Playing",
-                Modifier.align(Alignment.Center).size(28.dp).background(MaterialTheme.colorScheme.background.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(4.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (variant) {
-            Text(
-                "filler",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 4.dp),
-            )
-        }
-    }
-}
+private fun StepIcon(icon: ImageVector) = Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurface)
 
-class SoundPlayer {
-    private var mp: MediaPlayer? = null
-    var playingId by mutableStateOf<String?>(null)
-        private set
-
-    fun toggle(id: String, file: File) {
-        val was = playingId
-        stop()
-        if (was == id) return
-        mp = runCatching {
-            MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                setOnCompletionListener { stop() }
-                prepare()
-                start()
-            }
-        }.getOrNull()
-        if (mp != null) playingId = id
-    }
-
-    fun stop() {
-        mp?.runCatching { stop(); release() }
-        mp = null
-        playingId = null
+@Composable
+private fun Step(text: String, modifier: Modifier, picture: @Composable () -> Unit) {
+    Column(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh), Alignment.Center) { picture() }
+        Text(text, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-fun rememberSoundPlayer(): SoundPlayer {
-    val p = remember { SoundPlayer() }
-    DisposableEffect(Unit) { onDispose { p.stop() } }
-    return p
+private fun StepArrow() = Box(Modifier.size(20.dp, 64.dp), Alignment.Center) {
+    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.outline)
 }

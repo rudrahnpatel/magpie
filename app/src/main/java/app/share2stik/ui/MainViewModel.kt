@@ -1046,7 +1046,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // Copies of the last one, so two versions stay next to each other.
                 val variants = if (fillers > 0) {
-                    stage("Making Quick-add fillers…")
+                    stage("Making the copies…")
                     log.step("fillers") { makeVariants(made.last().s, fillers, work, made.last().anim, made.last().image, log) }
                 } else emptyList()
 

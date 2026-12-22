@@ -35,7 +35,7 @@ fun rememberAddToWhatsApp(vm: MainViewModel): (packId: String, name: String) -> 
         pending = null
         if (res.resultCode == Activity.RESULT_OK) {
             if (id != null) vm.markAdded(id)
-            vm.say("Sent to WhatsApp. Long-press a sticker there → Add to favourites.")
+            vm.say("Sent to WhatsApp. Hold a sticker there and choose Add to favourites.")
         } else {
             val err = res.data?.getStringExtra("validation_error")
             when {
