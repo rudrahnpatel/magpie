@@ -24,6 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -62,6 +64,8 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
     val ipv4 by Prefs.forceIpv4.collectAsStateWithLifecycle()
     val motion by Prefs.motionStop.collectAsStateWithLifecycle()
     val nativeEnc by Prefs.nativeEncoder.collectAsStateWithLifecycle()
+    val publisher by vm.defaultPublisher.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { vm.loadDefaultPublisher() }
     val version by vm.ytDlpVersion.collectAsStateWithLifecycle()
     val updating by vm.updating.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
@@ -112,6 +116,24 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     "Downloads over IPv4 only. Keep this on: on many networks the IPv6 route to Instagram/YouTube stalls and downloads hang.",
                     ipv4, Prefs::setForceIpv4,
                 )
+            }
+            Group {
+                Text("Publisher name", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "WhatsApp shows it under each pack's name. Leave it empty and every pack shows its own name there. " +
+                        "A pack can have its own in the Library (edit pack).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                var text by remember(publisher) { mutableStateOf(publisher) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        text, { text = it }, Modifier.weight(1f), singleLine = true,
+                        placeholder = { Text("Pack name") },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = { vm.setDefaultPublisher(text) }, enabled = text.trim() != publisher) { Text("Save") }
+                }
             }
             Group {
                 Text("Animated stickers: Smooth ↔ Sharp", style = MaterialTheme.typography.titleSmall)

@@ -20,7 +20,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-pub const DEFAULT_PUBLISHER: &str = "share2stik";
+/// What packs made before the publisher setting carried. WhatsApp shows the publisher under the
+/// pack name; it is no longer forced to the app's name.
+pub const LEGACY_PUBLISHER: &str = "share2stik";
 pub const DEFAULT_EMOJI: &str = "🔊";
 pub const TRAY_FILE: &str = "tray.png";
 /// WhatsApp shows at most 10 packs per sticker app.
@@ -33,6 +35,34 @@ pub struct StoreData {
     /// Numbering for default names ("My sounds 1", "My sounds 2", ...).
     #[serde(default = "one")]
     pub next_pack_number: u32,
+    /// The app-wide publisher name from Settings; empty = each pack shows its own name.
+    #[serde(default)]
+    pub default_publisher: String,
+}
+
+/// The publisher a pack shows when it has no name of its own: the Settings name, else the pack
+/// name. WhatsApp needs a non-empty one; the pack's name is never empty and has no brand in it.
+pub fn effective_publisher(default: &str, pack_name: &str) -> String {
+    if default.is_empty() { pack_name.to_string() } else { default.to_string() }
+}
+
+/// Keeps every pack that follows the default (not [Pack::publisher_custom]) in step with it;
+/// bumps `image_data_version` of each one that changes so WhatsApp refetches it. Old packs with
+/// the forced "share2stik" are migrated by this too. Returns whether anything changed.
+fn sync_publishers(d: &mut StoreData) -> bool {
+    let mut changed = false;
+    for p in d.packs.iter_mut() {
+        if p.publisher_custom {
+            continue;
+        }
+        let want = effective_publisher(&d.default_publisher, &p.name);
+        if p.publisher != want {
+            p.publisher = want;
+            p.image_data_version += 1;
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn one() -> u32 {
@@ -43,7 +73,12 @@ fn one() -> u32 {
 pub struct Pack {
     pub identifier: String,
     pub name: String,
+    /// What WhatsApp shows under the name (always non-empty here; see [effective_publisher]).
     pub publisher: String,
+    /// True when the user gave this pack its own publisher in the Library; false = follows the
+    /// Settings name (or the pack name).
+    #[serde(default)]
+    pub publisher_custom: bool,
     pub tray_image_file: Option<String>,
     /// Bumped on every change so WhatsApp refetches the pack.
     pub image_data_version: u64,
@@ -180,10 +215,17 @@ impl Store {
         self.root.join("packs").join(id)
     }
 
+    /// The store as saved, with old packs' forced "share2stik" publisher already replaced
+    /// (deterministically, so the WhatsApp provider sees the same version until the next save
+    /// writes it down).
     pub fn load(&self) -> Result<StoreData, String> {
         match fs::read(self.json_path()) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("packs.json is damaged: {e}")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StoreData { packs: vec![], next_pack_number: 1 }),
+            Ok(b) => {
+                let mut d: StoreData = serde_json::from_slice(&b).map_err(|e| format!("packs.json is damaged: {e}"))?;
+                sync_publishers(&mut d);
+                Ok(d)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(StoreData { packs: vec![], next_pack_number: 1, default_publisher: String::new() }),
             Err(e) => Err(format!("cannot read packs.json: {e}")),
         }
     }
@@ -219,8 +261,9 @@ impl Store {
             d.next_pack_number += 1;
             let pack = Pack {
                 identifier: new_id("pack_"),
+                publisher: effective_publisher(&d.default_publisher, &name),
+                publisher_custom: false,
                 name,
-                publisher: DEFAULT_PUBLISHER.into(),
                 tray_image_file: None,
                 image_data_version: 1,
                 added_to_whatsapp: false,
@@ -236,10 +279,37 @@ impl Store {
 
     pub fn rename_pack(&self, id: &str, name: &str) -> Result<Pack, String> {
         self.edit(|d| {
+            let default = d.default_publisher.clone();
             let p = find_mut(d, id)?;
             p.name = validate::sanitize_pack_string(name, &p.name.clone());
             p.image_data_version += 1;
+            if !p.publisher_custom {
+                p.publisher = effective_publisher(&default, &p.name);
+            }
             Ok(p.clone())
+        })
+    }
+
+    /// This pack's own publisher; empty = follow the Settings name again.
+    pub fn set_pack_publisher(&self, id: &str, publisher: &str) -> Result<Pack, String> {
+        self.edit(|d| {
+            let default = d.default_publisher.clone();
+            let p = find_mut(d, id)?;
+            let own = validate::sanitize_pack_string(publisher, "");
+            p.publisher_custom = !own.is_empty();
+            p.publisher = if own.is_empty() { effective_publisher(&default, &p.name) } else { own };
+            p.image_data_version += 1;
+            Ok(p.clone())
+        })
+    }
+
+    /// The Settings publisher name for every pack without its own; empty = each pack's name.
+    /// Returns the stored (sanitised) value.
+    pub fn set_default_publisher(&self, publisher: &str) -> Result<String, String> {
+        self.edit(|d| {
+            d.default_publisher = validate::sanitize_pack_string(publisher, "");
+            sync_publishers(d);
+            Ok(d.default_publisher.clone())
         })
     }
 
@@ -921,6 +991,60 @@ mod hardening_tests {
     }
 
     #[test]
+    fn publisher_follows_settings_or_pack_name() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        // No Settings name: the pack's own name, never the app's.
+        let p = store.create_pack(Some("TMKOC"), false).unwrap();
+        assert_eq!((p.publisher.as_str(), p.publisher_custom), ("TMKOC", false));
+        let v0 = p.image_data_version;
+        // A rename carries the publisher along.
+        let p = store.rename_pack(&p.identifier, "Jetha").unwrap();
+        assert_eq!(p.publisher, "Jetha");
+        // Settings name: every following pack switches and is bumped so WhatsApp refetches it.
+        assert_eq!(store.set_default_publisher("  Rudra\n ").unwrap(), "Rudra");
+        let q = &store.read().unwrap().packs[0];
+        assert_eq!(q.publisher, "Rudra");
+        assert!(q.image_data_version > v0 + 1);
+        // A pack's own publisher wins over Settings, and survives a Settings change.
+        let own = store.set_pack_publisher(&p.identifier, "Gokuldham").unwrap();
+        assert_eq!((own.publisher.as_str(), own.publisher_custom), ("Gokuldham", true));
+        store.set_default_publisher("").unwrap();
+        assert_eq!(store.read().unwrap().packs[0].publisher, "Gokuldham");
+        // Clearing it follows the default again (now the pack name).
+        let back = store.set_pack_publisher(&p.identifier, "   ").unwrap();
+        assert_eq!((back.publisher.as_str(), back.publisher_custom), ("Jetha", false));
+        // New packs pick up the Settings name.
+        store.set_default_publisher("Me").unwrap();
+        assert_eq!(store.create_pack(Some("New"), false).unwrap().publisher, "Me");
+        for p in store.read().unwrap().packs {
+            assert!(validate::check_pack_string("publisher", &p.publisher).is_ok());
+        }
+    }
+
+    /// Packs saved with the forced "share2stik" publisher show the pack name instead, with a
+    /// bumped version, the same on every read until a save writes it down.
+    #[test]
+    fn legacy_share2stik_publisher_is_migrated() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::new(root.path());
+        let mut p = store.create_pack(Some("TMKOC"), true).unwrap();
+        p.publisher = LEGACY_PUBLISHER.into();
+        p.image_data_version = 3;
+        let mut json: serde_json::Value = serde_json::to_value(StoreData { packs: vec![p], next_pack_number: 2, ..Default::default() }).unwrap();
+        json["packs"][0].as_object_mut().unwrap().remove("publisher_custom");
+        json.as_object_mut().unwrap().remove("default_publisher");
+        fs::write(root.path().join("packs.json"), serde_json::to_vec(&json).unwrap()).unwrap();
+        for _ in 0..2 {
+            let q = &store.read().unwrap().packs[0];
+            assert_eq!((q.publisher.as_str(), q.image_data_version), ("TMKOC", 4));
+        }
+        store.set_added(&store.read().unwrap().packs[0].identifier, true).unwrap();
+        let q = &store.read().unwrap().packs[0];
+        assert_eq!((q.publisher.as_str(), q.image_data_version), ("TMKOC", 4));
+    }
+
+    #[test]
     fn mixed_animated_and_static_refused_both_ways() {
         let root = tempfile::tempdir().unwrap();
         let srcs = tempfile::tempdir().unwrap();
@@ -982,7 +1106,7 @@ mod hardening_tests {
         let mut p = store.create_pack(None, false).unwrap();
         // A damaged or tampered packs.json carries a traversal identifier.
         p.identifier = "../victim".into();
-        let d = StoreData { packs: vec![p], next_pack_number: 2 };
+        let d = StoreData { packs: vec![p], next_pack_number: 2, ..Default::default() };
         fs::write(root.path().join("packs.json"), serde_json::to_vec(&d).unwrap()).unwrap();
         let _ = store.delete_pack("../victim");
         assert!(victim.join("precious").exists(), "delete_pack escaped the packs dir");

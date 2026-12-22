@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -195,7 +196,7 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = { rename = true }) { Icon(Icons.Outlined.DriveFileRenameOutline, "Rename pack") }
+                IconButton(onClick = { rename = true }) { Icon(Icons.Outlined.DriveFileRenameOutline, "Edit pack") }
                 IconButton(onClick = { confirmDeletePack = true }) { Icon(Icons.Outlined.Delete, "Delete pack") }
             }
             if (p.stickers.isNotEmpty()) {
@@ -266,13 +267,22 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
     }
     if (rename) {
         var text by remember { mutableStateOf(p.name) }
+        var pub by remember { mutableStateOf(if (p.publisherCustom) p.publisher else "") }
         AlertDialog(
             onDismissRequest = { rename = false },
-            title = { Text("Rename pack") },
+            title = { Text("Edit pack") },
             text = {
-                OutlinedTextField(text, { text = it }, singleLine = true, supportingText = { Text("Letters, digits, space and _ - . , '") })
+                Column {
+                    OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("Name") })
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        pub, { pub = it }, singleLine = true, label = { Text("Publisher") },
+                        placeholder = { Text(if (p.publisherCustom) "Settings name or pack name" else p.publisher, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingText = { Text("Shown under the name in WhatsApp. Empty: the Settings name, or the pack name. Letters, digits, space and _ - . , '") },
+                    )
+                }
             },
-            confirmButton = { TextButton(onClick = { rename = false; vm.renamePack(p.identifier, text) }) { Text("Save") } },
+            confirmButton = { TextButton(onClick = { rename = false; vm.editPack(p.identifier, text, pub) }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { rename = false }) { Text("Cancel") } },
         )
     }

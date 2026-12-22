@@ -92,7 +92,10 @@ object Core {
     data class Pack(
         val identifier: String,
         val name: String,
+        /** What WhatsApp shows under the name (the store resolves the default). */
         val publisher: String,
+        /** True when this pack has its own publisher; false = follows Settings (or the pack name). */
+        val publisherCustom: Boolean,
         val trayImageFile: String?,
         val imageDataVersion: Long,
         val addedToWhatsApp: Boolean,
@@ -124,6 +127,7 @@ object Core {
             identifier = o.getString("identifier"),
             name = o.getString("name"),
             publisher = o.getString("publisher"),
+            publisherCustom = o.optBoolean("publisher_custom"),
             trayImageFile = o.optStringOrNull("tray_image_file"),
             imageDataVersion = o.getLong("image_data_version"),
             addedToWhatsApp = o.optBoolean("added_to_whatsapp"),
@@ -174,6 +178,16 @@ object Core {
 
     fun renamePack(root: String, pack: String, name: String): Pack =
         parsePack(obj("rename_pack", root(root).put("pack", pack).put("name", name)))
+
+    /** This pack's own publisher; blank = follow the Settings name again. */
+    fun setPackPublisher(root: String, pack: String, publisher: String): Pack =
+        parsePack(obj("set_pack_publisher", root(root).put("pack", pack).put("publisher", publisher)))
+
+    /** Settings publisher for every pack without its own; blank = each pack's name. Returns the stored value. */
+    fun setDefaultPublisher(root: String, publisher: String): String =
+        invoke("set_default_publisher", root(root).put("publisher", publisher)) as String
+
+    fun defaultPublisher(root: String): String = invoke("default_publisher", root(root)) as String
 
     fun deletePack(root: String, pack: String) {
         invoke("delete_pack", root(root).put("pack", pack))

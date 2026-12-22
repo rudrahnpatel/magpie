@@ -925,6 +925,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSticker(pack: String, sticker: String) = libraryOp { Core.deleteSticker(root, pack, sticker) }
     fun deletePack(pack: String) = libraryOp { Core.deletePack(root, pack) }
     fun renamePack(pack: String, name: String) = libraryOp { Core.renamePack(root, pack, name) }
+
+    /** Library's pack edit: name and the pack's own publisher (blank = follow Settings). */
+    fun editPack(pack: String, name: String, publisher: String) = libraryOp {
+        Core.renamePack(root, pack, name)
+        Core.setPackPublisher(root, pack, publisher)
+    }
+
+    private val _defaultPublisher = MutableStateFlow("")
+    /** Settings' publisher name (stored with the packs); blank = each pack shows its own name. */
+    val defaultPublisher: StateFlow<String> = _defaultPublisher
+
+    fun loadDefaultPublisher() {
+        viewModelScope.launch {
+            _defaultPublisher.value = withContext(Dispatchers.IO) { runCatching { Core.defaultPublisher(root) }.getOrDefault("") }
+        }
+    }
+
+    fun setDefaultPublisher(name: String) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Core.setDefaultPublisher(root, name) } }
+            r.onSuccess { _defaultPublisher.value = it; say(if (it.isEmpty()) "Packs show their own name as publisher" else "Publisher set to $it") }
+                .onFailure { say(it.message ?: "Failed") }
+            notifyWhatsApp()
+            refresh()
+        }
+    }
     fun createPack(name: String?, animated: Boolean) = libraryOp { Core.createPack(root, name, animated) }
     fun markAdded(pack: String) = libraryOp { Core.setAdded(root, pack, true) }
 
