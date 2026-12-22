@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Share
@@ -52,6 +53,7 @@ fun PackScreen(vm: MainViewModel, e: Core.PackEntry, onBack: () -> Unit, onEditP
     val player = rememberSoundPlayer()
     val actions = rememberStickerActions(vm, packs, onEditPhoto)
     var editing by rememberSaveable { mutableStateOf(false) }
+    var tagging by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
@@ -84,15 +86,18 @@ fun PackScreen(vm: MainViewModel, e: Core.PackEntry, onBack: () -> Unit, onEditP
             horizontalArrangement = Arrangement.spacedBy(Magpie.Gap), verticalArrangement = Arrangement.spacedBy(Magpie.Gap),
         ) {
             item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
-                TileRow(Modifier.padding(bottom = 8.dp)) {
-                    ActionTile(Icons.Outlined.Share, "Share as a file", { files.sharePack(p.identifier, p.name) }, Modifier.weight(1f), enabled = e.status.ready)
-                    ActionTile(Icons.Outlined.DriveFileRenameOutline, "Name and publisher", { editing = true }, Modifier.weight(1f))
-                    ActionTile(Icons.Outlined.Delete, "Delete pack", { deleting = true }, Modifier.weight(1f))
+                Column(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(Magpie.Gap)) {
+                    TileRow {
+                        ActionTile(Icons.Outlined.Share, "Share as a file", { files.sharePack(p.identifier, p.name) }, Modifier.weight(1f), enabled = e.status.ready)
+                        ActionTile(Icons.Outlined.DriveFileRenameOutline, "Name and publisher", { editing = true }, Modifier.weight(1f))
+                        ActionTile(Icons.Outlined.Delete, "Delete pack", { deleting = true }, Modifier.weight(1f))
+                    }
+                    if (p.stickers.isNotEmpty()) SideButton("Tag stickers with emoji", { tagging = true }, Modifier.fillMaxWidth(), icon = Icons.Outlined.AddReaction)
                 }
             }
             items(p.stickers, key = { it.id }) { s -> StickerTile(e, s, vm, player, actions, Modifier.animateItem()) }
             item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
-                Quiet(if (p.stickers.isEmpty()) "Empty. Choose this pack when you make a sticker." else "Hold a sticker to change its emoji, move it or delete it.", Modifier.padding(4.dp))
+                Quiet(if (p.stickers.isEmpty()) "Empty. Choose this pack when you make a sticker." else "The pencil edits a sticker, changes its emoji, moves it or deletes it.", Modifier.padding(4.dp))
             }
         }
     }
@@ -108,6 +113,7 @@ fun PackScreen(vm: MainViewModel, e: Core.PackEntry, onBack: () -> Unit, onEditP
         confirmButton = { TextButton(onClick = { deleting = false; onBack(); vm.deletePack(p.identifier) }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
     )
+    if (tagging) TagSheet(p, vm) { tagging = false }
     if (editing) EditPackDialog(p, { editing = false }) { name, publisher -> editing = false; vm.editPack(p.identifier, name, publisher) }
 }
 

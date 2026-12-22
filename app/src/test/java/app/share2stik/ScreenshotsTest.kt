@@ -116,7 +116,7 @@ class ScreenshotsTest {
         setPacks(packs())
         shot("library")
         if (click("Kettle", "Play") || click("Play")) { shot("library-playing"); click("Stop", "Play") }
-        if (click("Open Reels I quote")) { shot("pack"); if (scroll(3000f)) shot("pack-end"); back() }
+        if (click("Open Reels I quote")) { shot("pack"); if (click("Tag stickers with emoji")) { click("😂"); shot("sheet-tag"); back() }; if (scroll(3000f)) shot("pack-end"); back() }
         if (hold()) { shot("sheet-sticker"); back() }
         if (click("Change this copy")) { shot("sheet-copy"); back() }
         if (click("Restore background")) { shot("dialog-restore"); click("Cancel") }

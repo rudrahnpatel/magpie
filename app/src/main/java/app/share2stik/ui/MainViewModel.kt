@@ -1256,7 +1256,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setEmojis(pack: String, sticker: String, emojis: List<String>) = libraryOp { Core.setEmojis(root, pack, sticker, emojis) }
+    fun setEmojis(pack: String, stickers: List<String>, emojis: List<String>) = libraryOp { Core.setEmojis(root, pack, stickers, emojis) }
 
     /** [target] null = a new pack of the same kind. */
     fun moveSticker(pack: String, sticker: String, target: String?, animated: Boolean) = libraryOp {

@@ -500,12 +500,19 @@ impl Store {
 
     /// Changes a sticker's emoji (and its fillers').
     pub fn set_emojis(&self, pack_id: &str, sticker_id: &str, emojis: &[String]) -> Result<Pack, String> {
+        self.set_emojis_all(pack_id, &[sticker_id.to_string()], emojis)
+    }
+
+    /// The same emoji for several stickers of a pack: all of them or, on any error, none.
+    pub fn set_emojis_all(&self, pack_id: &str, sticker_ids: &[String], emojis: &[String]) -> Result<Pack, String> {
         validate::check_emojis(emojis)?;
         self.transact(|d, _| {
             let pack = find_mut(d, pack_id)?;
-            pack.stickers.iter_mut().find(|x| x.id == sticker_id).ok_or("no such sticker")?.emojis = emojis.to_vec();
-            for f in pack.stickers.iter_mut().filter(|x| x.variant_of.as_deref() == Some(sticker_id)) {
-                f.emojis = filler_emojis(emojis);
+            for id in sticker_ids {
+                pack.stickers.iter_mut().find(|x| x.id == *id).ok_or("no such sticker")?.emojis = emojis.to_vec();
+                for f in pack.stickers.iter_mut().filter(|x| x.variant_of.as_ref() == Some(id)) {
+                    f.emojis = filler_emojis(emojis);
+                }
             }
             pack.image_data_version += 1;
             Ok(pack.clone())

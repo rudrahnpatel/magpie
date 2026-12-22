@@ -420,3 +420,21 @@ fn a_filler_edited_into_the_other_kind_moves_alone() {
     t.assert_clean(&id);
     t.assert_clean(&still);
 }
+
+#[test]
+fn emojis_for_several_stickers_at_once() {
+    let t = t();
+    let id = t.st.create_pack(None, true).unwrap().identifier;
+    let a = t.st.add_sticker(&id, &t.new(true, 1)).unwrap().sticker_id; // + a filler
+    let b = t.st.add_sticker(&id, &t.new(true, 0)).unwrap().sticker_id;
+    let before = t.pack(&id);
+    let laugh = ["😂".to_string()];
+    assert!(t.st.set_emojis_all(&id, &[a.clone(), "s_nope".into()], &laugh).is_err());
+    assert_eq!(t.pack(&id), before, "all or none");
+    let k = t.st.set_emojis_all(&id, &[a.clone(), b.clone()], &laugh).unwrap();
+    assert_eq!(k.image_data_version, before.image_data_version + 1);
+    for s in &k.stickers {
+        let want: Vec<String> = if s.variant_of.is_some() { vec!["😂".into(), "🔁".into()] } else { laugh.to_vec() };
+        assert_eq!(s.emojis, want);
+    }
+}

@@ -52,7 +52,7 @@ fun EmojiPick(picked: List<String>, enabled: Boolean, onPick: (List<String>) -> 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column {
             Text("Emoji", style = MaterialTheme.typography.titleSmall)
-            Quiet("Pick up to $EMOJI_MAX. Search for one in WhatsApp's stickers to find this one.")
+            Quiet("Pick up to $EMOJI_MAX. Search WhatsApp's stickers for one to find the sticker.")
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             EmojiChip(typing, enabled, { typing = it }) { Icon(Icons.Outlined.Add, "Another emoji", Modifier.size(22.dp)) }

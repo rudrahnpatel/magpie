@@ -152,7 +152,7 @@ private fun StickerSheet(
                 EditSection(original, onEdit, onFlip, onAgain, onPick, copy = true)
             } else {
                 EditSection(s, onEdit, onFlip, onAgain, onPick)
-                EmojiRow(s) { vm.setEmojis(p.identifier, s.id, it); onClose() }
+                EmojiRow(s) { vm.setEmojis(p.identifier, listOf(s.id), it); onClose() }
                 MoveRow(entry, s, vm, onClose)
             }
             TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth().heightIn(min = Magpie.Touch)) {

@@ -266,8 +266,8 @@ object Core {
         invoke("move_sticker", root(root).put("pack", pack).put("sticker", sticker).put("target", target))
     }
 
-    fun setEmojis(root: String, pack: String, sticker: String, emojis: List<String>) {
-        invoke("set_emojis", root(root).put("pack", pack).put("sticker", sticker).put("emojis", JSONArray(emojis)))
+    fun setEmojis(root: String, pack: String, stickers: List<String>, emojis: List<String>) {
+        invoke("set_emojis", root(root).put("pack", pack).put("stickers", JSONArray(stickers)).put("emojis", JSONArray(emojis)))
     }
 
     /** The folder of a stored source, or null when it's gone. */

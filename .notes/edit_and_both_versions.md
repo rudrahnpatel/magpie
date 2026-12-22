@@ -149,3 +149,8 @@ in the editor, Photo + sound (one choice for a whole batch) and the pencil's she
 stores 🔊. An edit doesn't show it: a stored sticker's emoji change in its sheet without making it again.
 Checked on a phone with WhatsApp 2.26.49: its sticker search finds a sticker by its tag, but the suggestion
 while typing may not offer it. That choice is WhatsApp's, so the app's text only promises the search.
+
+Many at once: the pack page's "Tag stickers with emoji" (`ui/TagSheet.kt`, `Store::set_emojis_all`: all or none,
+one version bump). It opens with the untagged stickers chosen and stays open with what's left, so a pack is tagged in
+groups; one emoji on a whole pack would make every search return all of it. There are no keywords: WhatsApp's
+sticker API only takes 1-3 emoji for search (its accessibility text is for screen readers).

@@ -168,9 +168,9 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                     &arg::<String>(args, "sticker")?,
                     &arg::<String>(args, "target")?,
                 )?),
-                "set_emojis" => to_value(st.set_emojis(
+                "set_emojis" => to_value(st.set_emojis_all(
                     &arg::<String>(args, "pack")?,
-                    &arg::<String>(args, "sticker")?,
+                    &arg::<Vec<String>>(args, "stickers")?,
                     &arg::<Vec<String>>(args, "emojis")?,
                 )?),
                 "source_dir" => to_value(
