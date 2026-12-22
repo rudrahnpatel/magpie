@@ -243,8 +243,8 @@ Android's installer (asking for "Install unknown apps" the first time). *Setting
 updates* shows the installed version and has **Check now**.
 
 - **Repo setting:** `share2stik.updateRepo=<owner>/<name>` in `gradle.properties` (or
-  `-Pshare2stik.updateRepo=...`), baked in as `BuildConfig.UPDATE_REPO`. Empty (the default for
-  now) turns the updater off and Settings says so. The repo must be public: no token ships.
+  `-Pshare2stik.updateRepo=...`), baked in as `BuildConfig.UPDATE_REPO`. Empty
+  turns the updater off and Settings says so. The repo must be public: no token ships.
 - **Signing:** release builds, and debug builds on a machine that has the key, are signed with a dedicated key, `~/.android-keys/share2stik-release.jks`,
   through the gitignored `key.properties` in the repo root:
 
@@ -305,7 +305,7 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - Long videos: only the picked part (up to 60 s) is downloaded; live streams can't be cut.
 - Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
-- The in-app updater is off until a GitHub repo is set (see *Releases & updates*).
+- The in-app updater checks this repo's releases (see *Releases & updates*).
 
 ## Licence
 
