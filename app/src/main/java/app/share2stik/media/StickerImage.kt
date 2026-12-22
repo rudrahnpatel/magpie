@@ -29,11 +29,24 @@ enum class Aspect(val label: String, val ratio: Float?) {
  * frame, [scale] 1 = the largest box of that shape that fits. Used for both the ffmpeg crop
  * (animated) and the Bitmap crop (still), so both stickers show the same picture.
  */
-data class Crop(val aspect: Aspect = Aspect.SQUARE, val cx: Float = 0.5f, val cy: Float = 0.5f, val scale: Float = 1f) {
-    fun ratio(vw: Int, vh: Int): Float = aspect.ratio ?: (vw.toFloat() / vh)
+data class Crop(
+    val aspect: Aspect = Aspect.SQUARE,
+    val cx: Float = 0.5f,
+    val cy: Float = 0.5f,
+    val scale: Float = 1f,
+    /**
+     * Full only: the box's own shape (pixel width / height) after a free corner or edge drag;
+     * null = the frame's shape. Ratio chips always use their fixed ratio.
+     */
+    val free: Float? = null,
+) {
+    fun ratio(vw: Int, vh: Int): Float = (if (aspect == Aspect.FULL) free else null) ?: aspect.ratio ?: (vw.toFloat() / vh)
 
     /** Box as fractions of the frame (left, top, right, bottom), clamped inside it. */
-    fun norm(vw: Int, vh: Int): RectF {
+    fun norm(vw: Int, vh: Int): RectF = box(vw, vh).let { RectF(it[0], it[1], it[2], it[3]) }
+
+    /** [norm] as plain floats (left, top, right, bottom): no Android types, for unit tests. */
+    fun box(vw: Int, vh: Int): FloatArray {
         val r = ratio(vw, vh)
         val frame = vw.toFloat() / vh
         // Largest box of ratio r inside a 1x1 normalised frame of aspect `frame`.
@@ -43,7 +56,7 @@ data class Crop(val aspect: Aspect = Aspect.SQUARE, val cx: Float = 0.5f, val cy
         h *= scale.coerceIn(MIN_SCALE, 1f)
         val l = (cx - w / 2).coerceIn(0f, 1f - w)
         val t = (cy - h / 2).coerceIn(0f, 1f - h)
-        return RectF(l, t, l + w, t + h)
+        return floatArrayOf(l, t, l + w, t + h)
     }
 
     /** Pixel box for ffmpeg's crop filter, even numbers. */

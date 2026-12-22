@@ -9,7 +9,6 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
@@ -489,52 +488,6 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         Spacer(Modifier.height(16.dp))
     }
 }
-
-/**
- * Square-ish crop box over the video: drag to move, pinch to resize; outside is dimmed.
- * Works in fractions of the frame, so it maps 1:1 onto the video's pixels.
- */
-@Composable
-internal fun CropOverlay(crop: Crop, video: VideoSize, onChange: (Crop) -> Unit, modifier: Modifier = Modifier) {
-    val cur by rememberUpdatedState(crop)
-    val colors = MaterialTheme.colorScheme
-    Canvas(
-        modifier.pointerInput(video) {
-            detectTransformGestures { _, pan, zoom, _ ->
-                val c = cur
-                val moved = c.copy(
-                    cx = c.cx + pan.x / size.width,
-                    cy = c.cy + pan.y / size.height,
-                    scale = (c.scale * zoom).coerceIn(Crop.MIN_SCALE, 1f),
-                )
-                // Re-derive the centre from the clamped box so it never drifts past an edge.
-                val n = moved.norm(video.width, video.height)
-                onChange(moved.copy(cx = n.centerX(), cy = n.centerY()))
-            }
-        },
-    ) {
-        val n = crop.norm(video.width, video.height)
-        val l = n.left * size.width
-        val t = n.top * size.height
-        val r = n.right * size.width
-        val b = n.bottom * size.height
-        val dim = Color.Black.copy(alpha = 0.55f)
-        drawRect(dim, Offset.Zero, Size(size.width, t))
-        drawRect(dim, Offset(0f, b), Size(size.width, size.height - b))
-        drawRect(dim, Offset(0f, t), Size(l, b - t))
-        drawRect(dim, Offset(r, t), Size(size.width - r, b - t))
-        drawRect(Color.White, Offset(l, t), Size(r - l, b - t), style = Stroke(2.dp.toPx()))
-        // Corner ticks: it can be resized.
-        val k = 14.dp.toPx()
-        val sw = 4.dp.toPx()
-        for ((x, y, dx, dy) in listOf(Quad(l, t, 1f, 1f), Quad(r, t, -1f, 1f), Quad(l, b, 1f, -1f), Quad(r, b, -1f, -1f))) {
-            drawLine(colors.primary, Offset(x, y), Offset(x + dx * k, y), sw)
-            drawLine(colors.primary, Offset(x, y), Offset(x, y + dy * k), sw)
-        }
-    }
-}
-
-private data class Quad(val a: Float, val b: Float, val c: Float, val d: Float)
 
 /** Plays an animated WebP (API 28+); older phones show its first frame. */
 @Composable
