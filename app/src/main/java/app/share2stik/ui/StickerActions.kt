@@ -84,7 +84,12 @@ fun rememberStickerActions(vm: MainViewModel, packs: List<Core.PackEntry>, onEdi
         StickerSheet(
             entry, s, vm,
             onEdit = { sheet.value = null; open(vm.target(entry, s)) },
-            onFlip = { sheet.value = null; flip.value = key(entry, s) },
+            onFlip = {
+                sheet.value = null
+                // A copy only becomes its own sticker: there's nothing to replace or keep, so nothing to ask.
+                val from = entry.pack.originalOf(s)
+                if (from != null) vm.flipBackground(vm.target(entry, s), !from.cutout, keepBoth = false) else flip.value = key(entry, s)
+            },
             onAgain = { sheet.value = null; vm.downloadAgain(vm.target(entry, s, again = true)) },
             onPick = {
                 sheet.value = null
@@ -141,12 +146,14 @@ private fun StickerSheet(
                 StickerThumb(vm.imageFile(p.identifier, s.imageFile), p.imageDataVersion, copy = s.variantOf != null, size = 112.dp, hasSound = s.soundFile != null)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(s.title ?: "Sticker", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text((p.originalOf(s) ?: s).title ?: "Sticker", style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Quiet(p.name, maxLines = 1)
                 }
             }
-            if (p.stickers.any { it.id == s.variantOf }) {
-                Text("This is a copy of another sticker in the pack. WhatsApp only takes packs of 3 or more, so copies fill the gap. When you add a new sticker, it takes a copy's place. Edit the original and its copies change too.", style = MaterialTheme.typography.bodyMedium)
+            val original = p.originalOf(s)
+            if (original != null) {
+                Text("A copy that fills the pack, because WhatsApp needs at least 3. Change it and it becomes its own sticker; the original stays as it is.", style = MaterialTheme.typography.bodyMedium)
+                EditSection(original, onEdit, onFlip, onAgain, onPick, copy = true)
             } else {
                 EditSection(s, onEdit, onFlip, onAgain, onPick)
                 EmojiRow(s) { vm.setEmojis(p.identifier, s.id, it); onClose() }
@@ -170,12 +177,12 @@ private fun StickerSheet(
 
 /** What can still be done to the picture and the clip, by what is known about the sticker. */
 @Composable
-private fun EditSection(s: Core.Sticker, onEdit: () -> Unit, onFlip: () -> Unit, onAgain: () -> Unit, onPick: () -> Unit) {
+private fun EditSection(s: Core.Sticker, onEdit: () -> Unit, onFlip: () -> Unit, onAgain: () -> Unit, onPick: () -> Unit, copy: Boolean = false) {
     val wide = Modifier.fillMaxWidth()
     val again = "This sticker is from before its video was kept. "
     val then = "The app finds the old clip by its sound; " +
         (if (OldCrop.known(s)) "the old crop comes back too. " else "the old crop wasn't saved, so you set it again. ") +
-        "Saving replaces this sticker."
+        if (copy) "" else "Saving replaces this sticker."
     when (s.editWay()) {
         EditWay.PROJECT -> {
             val video = s.project?.settings?.optString("kind") != "photo"
@@ -195,7 +202,7 @@ private fun EditSection(s: Core.Sticker, onEdit: () -> Unit, onFlip: () -> Unit,
             Quiet(again + "It has no link, so it can only be edited if you still have the video on the phone. " + then)
             MainButton("Pick the original video", onPick, wide)
         }
-        EditWay.NONE -> Quiet("This sticker can't be re-edited: its photo wasn't kept. You can still change its emoji or move it.")
+        EditWay.NONE -> Quiet(if (copy) "It can't be edited: the photo wasn't kept." else "This sticker can't be re-edited: its photo wasn't kept. You can still change its emoji or move it.")
     }
 }
 

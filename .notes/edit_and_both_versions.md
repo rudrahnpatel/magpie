@@ -133,3 +133,11 @@ Stickers without a stored value had the border, so they keep it when edited.
   ([pack_backup_and_sharing.md](pack_backup_and_sharing.md)); without it, and in shared packs, stickers count as
   made before this feature. A new kind of source file needs a `Role` in `pack_projects.rs`, and a new
   settings version an update of `PackFileLogic.cleanSettings`, or backups leave those projects out.
+
+## Copies can be edited (22 Dec 2026)
+
+A Quick-add copy is only there to reach WhatsApp's 3, so it can now be turned into a sticker of its own (the
+usual case: the original keeps its background, the copy loses it). `Store::replace_sticker` drops `variant_of`
+and gives it the original's emoji (`on_its_own`); the original and other copies are untouched. The app edits a copy
+from its original's title, link, project and record (`EditTarget.of`, `Pack.originalOf`), so older copies
+work too. In the copy's sheet, Remove / Restore background runs without the replace-or-keep question.

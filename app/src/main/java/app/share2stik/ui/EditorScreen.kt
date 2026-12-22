@@ -393,6 +393,7 @@ internal fun EditNote(edit: EditTarget, animated: Boolean) {
     val was = if (edit.animated) "animated" else "still"
     Text(
         when {
+            !moving && edit.copy -> "This copy becomes its own sticker in “${edit.packName}”. The original stays as it is."
             !moving -> "Replaces the sticker in “${edit.packName}”." +
                 when (edit.fillers) { 0 -> ""; 1 -> " Its copy changes too."; else -> " Its ${edit.fillers} copies change too." }
             edit.mustStay -> "“${edit.packName}” holds only $was stickers and is in WhatsApp, where it needs at least 3. " +

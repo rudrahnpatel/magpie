@@ -117,6 +117,20 @@ class EditLogicTest {
         assertTrue(oldClipNote(false, false, true, part = true).contains("part you picked"))
     }
 
+    /** A Quick-add copy is edited from its original's name, link and emoji, and leaves the original alone. */
+    @Test
+    fun aCopyIsEditedAsItsOwnSticker() {
+        val main = Core.Sticker("s_1", "s_1.webp", "s_1.opus", listOf("🔥"), "t", "Clip", null, 2000, "https://x", JSONObject("""{"kind":"animated","fps":15}"""), null)
+        val copy = main.copy(id = "v_1", imageFile = "v_1.webp", emojis = listOf("🔥", "🔁"), title = "Clip (variant 1)", variantOf = "s_1")
+        val e = Core.PackEntry(Core.Pack("pack_1", "P", "P", true, null, 1, false, true, listOf(main, copy)), Core.Status(2, 1, false, 1, 29, emptyList()))
+        val t = app.share2stik.ui.EditTarget.of(e, copy, null)
+        assertTrue(t.copy)
+        assertEquals(listOf("v_1", "Clip", "https://x", listOf("🔥"), 0), listOf(t.stickerId, t.title, t.sourceUrl, t.emojis, t.fillers))
+        val o = app.share2stik.ui.EditTarget.of(e, main, null)
+        assertFalse(o.copy)
+        assertEquals(1, o.fillers)
+    }
+
     /** Imported and restored stickers come without a project, some without a link or a record. */
     @Test
     fun restoredStickersOpenLikeOldOnes() {

@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Edit
@@ -106,7 +105,8 @@ fun StickerTile(entry: Core.PackEntry, s: Core.Sticker, vm: MainViewModel, playe
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (copy) FootButton(Icons.AutoMirrored.Outlined.HelpOutline, "What is a copy?") { player.stop(); actions.open(entry, s) }
+            // The sheet says what a copy is before it's changed.
+            if (copy) FootButton(Icons.Outlined.Edit, "Change this copy") { player.stop(); actions.open(entry, s) }
             else {
                 if (s.cutout && s.editWay() == EditWay.PROJECT) FootButton(Icons.Outlined.Wallpaper, "Restore background") { player.stop(); actions.flip(entry, s) }
                 FootButton(Icons.Outlined.Edit, "Edit sticker") { player.stop(); actions.edit(entry, s) }

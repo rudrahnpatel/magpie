@@ -356,6 +356,7 @@ impl Store {
     /// (WhatsApp caches files by name). Its fillers are replaced one for one from the new variant
     /// images. With another [target] pack (the kind changed, and packs never mix kinds) it leaves
     /// its pack together with its fillers and is added to the target like a new sticker.
+    /// A filler can be replaced too: it becomes a sticker of its own, the one it copied stays.
     /// On any error the old sticker and all its files are untouched.
     pub fn replace_sticker(&self, pack_id: &str, sticker_id: &str, target: &str, s: &NewSticker) -> Result<AddResult, String> {
         let checked = self.check_new(target, s)?;
@@ -364,7 +365,10 @@ impl Store {
             let project = self.take_project(s.project.as_ref(), txn, &mut warnings);
             let source_id = project.as_ref().map(|p| p.source.clone());
             if target != pack_id {
+                let from = &find_mut(d, pack_id)?.stickers;
+                let as_own = from.iter().position(|x| x.id == sticker_id).map(|i| on_its_own(from, i));
                 let (old, _) = self.take_out(d, pack_id, sticker_id, txn)?;
+                let old = as_own.unwrap_or(old);
                 let pack = find_mut(d, target)?;
                 let ins = self.insert_new(pack, s, &checked, project, Some(&old), txn)?;
                 return Ok(AddResult {
@@ -377,7 +381,7 @@ impl Store {
                 return Err("the pack's kind changed meanwhile; try again".into());
             }
             let pos = pack.stickers.iter().position(|x| x.id == sticker_id).ok_or("this sticker isn't in the pack any more")?;
-            let old = pack.stickers[pos].clone();
+            let old = on_its_own(&pack.stickers, pos);
             let base = new_id("s_");
             let sound = checked.has_sound.then(|| Path::new(&s.sound_path));
             let files = self.bring_files(&dir, &base, &s.image_path, sound, false, txn)?;
@@ -542,6 +546,17 @@ impl Store {
             }
         }
     }
+}
+
+/// The sticker at [i] as an edit sees it: a filler gets the emoji and title of the one it copies,
+/// without the marks that tell it's a filler.
+fn on_its_own(stickers: &[Sticker], i: usize) -> Sticker {
+    let mut s = stickers[i].clone();
+    if let Some(main) = s.variant_of.take().and_then(|m| stickers.iter().find(|x| x.id == m)) {
+        s.emojis = main.emojis.clone();
+        s.title = main.title.clone();
+    }
+    s
 }
 
 /// One filler leaves when the pack has more than 3 stickers. True if it did.

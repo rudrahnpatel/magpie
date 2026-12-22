@@ -31,6 +31,8 @@ data class EditTarget(
     val emojis: List<String>,
     /** What a sticker without [settings] still tells. */
     val old: OldMake,
+    /** A Quick-add copy: saving makes it a sticker of its own, the one it copies stays. */
+    val copy: Boolean = false,
 ) {
     companion object {
         /** [again]: ignore a stored project and download the link again. */
@@ -38,16 +40,22 @@ data class EditTarget(
             val p = entry.pack
             val fillers = p.stickers.count { it.variantOf == s.id }
             val left = p.stickers.size - 1 - fillers
-            val project = s.project.takeIf { !again }
+            // A copy is edited from what is known about its original, so it isn't named "(variant 1)".
+            val from = p.originalOf(s) ?: s
+            val project = from.project.takeIf { !again }
             return EditTarget(
-                p.identifier, p.name, s.id, p.animated, s.title, s.sourceUrl, fillers,
+                p.identifier, p.name, s.id, p.animated, from.title, from.sourceUrl, fillers,
                 mustStay = p.addedToWhatsApp && left < Core.limits.stickersMin,
                 sourceId = project?.source, settings = project?.let { EditSettings.fromJson(it.settings) },
-                cutout = s.cutout, sound = sound, durationS = s.durationMs / 1000.0, emojis = s.emojis, old = OldMake.of(s.encode),
+                cutout = from.cutout, sound = sound, durationS = s.durationMs / 1000.0, emojis = from.emojis, old = OldMake.of(from.encode),
+                copy = from !== s,
             )
         }
     }
 }
+
+/** The sticker [s] is a Quick-add copy of; null when it's a sticker of its own. */
+fun Core.Pack.originalOf(s: Core.Sticker): Core.Sticker? = s.variantOf?.let { id -> stickers.firstOrNull { it.id == id } }
 
 /**
  * Restore / Remove background in one tap: the sticker is made again from its stored source with

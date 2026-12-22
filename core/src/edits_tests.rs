@@ -375,3 +375,48 @@ fn a_second_version_goes_right_after_the_first() {
     assert_eq!(t.sources(), 1);
     t.assert_clean(&p);
 }
+
+/// Editing a filler gives a sticker of its own; the one it copied and the other filler stay.
+#[test]
+fn an_edited_filler_becomes_its_own_sticker() {
+    let t = t();
+    let id = t.st.create_pack(None, true).unwrap().identifier;
+    let a = t.st.add_sticker(&id, &t.with_source(t.new(true, 2), 1.0)).unwrap();
+    t.st.set_emojis(&id, &a.sticker_id, &["🔥".into()]).unwrap();
+    let before = t.pack(&id);
+    let filler = before.stickers[1].id.clone();
+    let r = t.st.replace_sticker(&id, &filler, &id, &t.sharing(t.new(true, 0), a.source_id.as_ref().unwrap())).unwrap();
+    let after = r.pack;
+    assert_eq!((&after.stickers[0], &after.stickers[2]), (&before.stickers[0], &before.stickers[2]));
+    assert_eq!(after.tray_image_file, before.tray_image_file);
+    let own = &after.stickers[1];
+    assert_eq!((&own.id, &own.variant_of), (&filler, &None));
+    assert_eq!(own.emojis, vec!["🔥".to_string()], "the original's, without the filler mark");
+    assert_ne!(own.image_file, before.stickers[1].image_file);
+    assert!(t.status(&id).ready);
+    t.assert_clean(&id);
+
+    // Later edits of the original leave it alone, and a new sticker takes the other filler's place.
+    t.st.replace_sticker(&id, &a.sticker_id, &id, &t.new(true, 1)).unwrap();
+    assert_eq!(&t.pack(&id).stickers[1], own);
+    let k = t.st.add_sticker(&id, &t.new(true, 0)).unwrap().pack;
+    assert_eq!((k.stickers.len(), k.stickers.iter().filter(|s| s.variant_of.is_some()).count()), (3, 0));
+    t.assert_clean(&id);
+}
+
+/// The same when the edit changes its kind, so it goes to another pack.
+#[test]
+fn a_filler_edited_into_the_other_kind_moves_alone() {
+    let t = t();
+    let id = t.st.create_pack(None, true).unwrap().identifier;
+    let still = t.st.create_pack(None, false).unwrap().identifier;
+    let a = t.st.add_sticker(&id, &t.new(true, 2)).unwrap();
+    t.st.set_emojis(&id, &a.sticker_id, &["🔥".into()]).unwrap();
+    let filler = t.pack(&id).stickers[1].id.clone();
+    t.st.replace_sticker(&id, &filler, &still, &t.new(false, 0)).unwrap();
+    assert_eq!(t.pack(&id).stickers.len(), 2, "the original and its other filler stay");
+    let moved = &t.pack(&still).stickers[0];
+    assert_eq!((&moved.variant_of, &moved.emojis), (&None, &vec!["🔥".to_string()]));
+    t.assert_clean(&id);
+    t.assert_clean(&still);
+}
