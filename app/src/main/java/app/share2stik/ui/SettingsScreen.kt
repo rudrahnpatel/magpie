@@ -206,6 +206,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                     OutlinedButton(onClick = { vm.clearCache() }) { Text("Clear") }
                 }
             }
+            BackupSettingsRow(hasPacks = vm.packs.collectAsStateWithLifecycle().value.isNotEmpty())
             UpdateSettingsRow()
             if (logs.isNotEmpty()) {
                 Group {

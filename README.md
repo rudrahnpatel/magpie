@@ -87,6 +87,23 @@ instead of 58 s and 197 MB for the whole video (2 s and 2 MB vs 10 s and 32 MB a
 720p YouTube sends a part at about real time, so expect a 16 s part to take about 16 s on the phone.
 Details in [`.notes/long_video_sections.md`](.notes/long_video_sections.md).
 
+## Sharing and backing up packs
+
+- **Share a pack**: the share button on a pack (ready packs only) makes one `.stickerpack` file and
+  opens the share sheet. It holds the stickers, sounds, icon and the publisher name shown in
+  WhatsApp, and nothing else about you: no links, no dates, no file names of your own videos, and the
+  sounds' hidden metadata is removed.
+- **Import a pack**: the **Import a pack** button in the library, or open / share the file into the
+  app from a chat or file manager. A preview (name, publisher, stickers, tap to hear) comes first.
+- **Back up**: *Settings → Backup → Back up* saves all packs, unfinished ones too, to one file where
+  you choose, and reads it back to check it. **Restore** brings them back with their identifiers, so
+  WhatsApp recognises them; packs that are already in the app are kept unless you pick Replace.
+
+About 0.4 MB per animated sticker with sound, so a full pack of 30 is around 13 MB; still stickers
+are far smaller. Some chat apps offer the file only as a download: save it, then use the Import
+button. The format and its safety rules are in
+[`.notes/pack_backup_and_sharing.md`](.notes/pack_backup_and_sharing.md).
+
 ## Settings
 
 The gear on the main screen opens Settings:
@@ -202,7 +219,7 @@ updates* shows the installed version and has **Check now**.
   is set; otherwise it prints the manual steps.
 - Debug builds don't auto-check (they're debug-signed: a release APK can't install over them).
   Going from a debug build to the first release build is a one-time uninstall, which deletes
-  your packs.
+  your packs: back them up first (*Settings → Backup*) and restore afterwards.
 - R8/minify is off: youtubedl-android, the JNI core and the WhatsApp provider would need keep
   rules, and the APK is almost all native payload, so shrinking saves little.
 

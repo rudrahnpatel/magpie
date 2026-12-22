@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val photoVm: PhotoSoundViewModel by viewModels()
+    private val packFiles: PackFileViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -28,6 +29,8 @@ class MainActivity : ComponentActivity() {
             Share2stikTheme {
                 // A link that turned out to be a photo post (no video): Photo + sound takes it from here.
                 LaunchedEffect(Unit) { vm.photoPosts.collect { photoVm.openPost(it) } }
+                LaunchedEffect(Unit) { packFiles.imported.collect { vm.refresh(); vm.say(it) } }
+                val packFile by packFiles.state.collectAsStateWithLifecycle()
                 val editor by vm.editor.collectAsStateWithLifecycle()
                 val photo by photoVm.state.collectAsStateWithLifecycle()
                 val section by vm.sectionPicker.request.collectAsStateWithLifecycle()
@@ -37,6 +40,7 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = !settings && editor !is Editor.Closed) { vm.cancel() }
                 BackHandler(enabled = !settings && photo != null) { if (photo?.post?.editing != null) photoVm.doneEditing() else photoVm.close() }
                 when {
+                    packFile is PackFileViewModel.State.Preview -> PackFileScreen(packFiles, packFile as PackFileViewModel.State.Preview)
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
                     editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto)
@@ -44,6 +48,7 @@ class MainActivity : ComponentActivity() {
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }
                 UpdatePrompt()
+                PackFileOverlay(packFiles)
             }
         }
     }
@@ -61,6 +66,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        if (packFiles.handle(intent)) return
         if (intent?.action != Intent.ACTION_SEND) return
         val type = intent.type.orEmpty()
         when {

@@ -131,6 +131,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     Button(onClick = pick) { Text("Pick a video") }
                     androidx.compose.material3.FilledTonalButton(onClick = pickPhoto) { Text("Photo + sound") }
+                    ImportPackButton()
                 }
             }
         } else {
@@ -139,6 +140,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item { ImportPackButton() }
                 items(packs, key = { it.pack.identifier }) { entry ->
                     PackCard(
                         entry, vm, player,
@@ -196,6 +198,7 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                SharePackButton(entry)
                 IconButton(onClick = { rename = true }) { Icon(Icons.Outlined.DriveFileRenameOutline, "Edit pack") }
                 IconButton(onClick = { confirmDeletePack = true }) { Icon(Icons.Outlined.Delete, "Delete pack") }
             }
