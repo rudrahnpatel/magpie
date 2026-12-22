@@ -162,6 +162,9 @@ pub struct NewSticker {
     /// Editor settings plus the stored source they belong to.
     #[serde(default)]
     pub project: Option<NewProject>,
+    /// Put it right after this sticker of the pack instead of at the end.
+    #[serde(default)]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -524,6 +527,7 @@ mod tests {
             max_sound_ms: 10_000,
             encode: None,
             project: None,
+            after: None,
         }
     }
 
@@ -738,6 +742,7 @@ mod hardening_tests {
             max_sound_ms: 10_000,
             encode: None,
             project: None,
+            after: None,
         }
     }
 

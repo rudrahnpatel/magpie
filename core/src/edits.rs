@@ -294,7 +294,8 @@ impl Store {
         if pack.tray_image_file.as_ref().is_none_or(|t| !dir.join(t).exists()) {
             self.set_tray(pack, &dir, s, c, TRAY_FILE.into(), txn);
         }
-        pack.stickers.push(main.clone());
+        let at = s.after.as_ref().and_then(|a| pack.stickers.iter().position(|x| x.id == *a)).map_or(pack.stickers.len(), |i| i + 1);
+        pack.stickers.insert(at, main.clone());
 
         let removed = usize::from(evict_filler(pack, &dir, txn));
 

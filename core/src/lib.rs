@@ -11,6 +11,7 @@ pub mod links;
 pub mod pack_file;
 pub mod photo_post;
 pub mod section;
+pub mod sound_match;
 pub mod store;
 pub mod validate;
 pub mod waveform;
@@ -76,6 +77,12 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let w = waveform::from_file(Path::new(&path), arg(args, "sample_rate")?, arg(args, "buckets")?)
                 .map_err(|e| format!("cannot read audio samples: {e}"))?;
             Ok(json!({"peaks": w.peaks, "duration_s": w.duration_s}))
+        }
+        // Where a sticker's sound sits in its video, both as mono s16le PCM; null = nothing to compare.
+        "match_sound" => {
+            let rate: u32 = arg(args, "sample_rate")?;
+            let read = |k: &str| sound_match::read_pcm(Path::new(&arg::<String>(args, k)?)).map_err(|e| format!("cannot read audio samples: {e}"));
+            to_value(sound_match::find(&read("full")?, &read("clip")?, rate))
         }
         "check_sound" => {
             let b = std::fs::read(arg::<String>(args, "path")?).map_err(|e| e.to_string())?;

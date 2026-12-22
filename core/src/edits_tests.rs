@@ -43,6 +43,7 @@ impl T {
             max_sound_ms: 10_000,
             encode: None,
             project: None,
+            after: None,
         }
     }
 
@@ -352,4 +353,25 @@ fn a_damaged_or_hostile_project_costs_only_the_project() {
     fs::create_dir_all(root.path().join("sources/src_orphan")).unwrap();
     st.clear_projects().unwrap();
     assert!(root.path().join("sources/other").exists() && !root.path().join("sources/src_orphan").exists());
+}
+
+/// Keeping the old sticker next to the one with its background back.
+#[test]
+fn a_second_version_goes_right_after_the_first() {
+    let t = t();
+    let p = t.st.create_pack(None, true).unwrap().identifier;
+    let a = t.st.add_sticker(&p, &t.with_source(t.new(true, 2), 1.0)).unwrap();
+    let mut n = t.sharing(t.new(true, 0), a.source_id.as_ref().unwrap());
+    n.after = Some(a.sticker_id.clone());
+    let b = t.st.add_sticker(&p, &n).unwrap();
+    let ids: Vec<_> = b.pack.stickers.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!((ids.len(), ids[0], ids[1]), (3, a.sticker_id.as_str(), b.sticker_id.as_str()));
+    let c = t.st.add_sticker(&p, &t.new(true, 0)).unwrap();
+    assert_eq!(c.pack.stickers[2].id, c.sticker_id);
+    let mut n = t.new(true, 0);
+    n.after = Some(a.sticker_id.clone());
+    let d = t.st.add_sticker(&p, &n).unwrap();
+    assert_eq!(d.pack.stickers[1].id, d.sticker_id);
+    assert_eq!(t.sources(), 1);
+    t.assert_clean(&p);
 }
