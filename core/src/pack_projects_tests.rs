@@ -226,11 +226,12 @@ fn bad_sources_cost_only_their_project() {
     let at = wide.windows(4).position(|w| w == b"tkhd").unwrap();
     wide[at + 80..at + 82].copy_from_slice(&16_000u16.to_be_bytes());
     for (what, b) in [
-        ("empty", &b""[..]), ("playlist", playlist), ("picture", WEBP), ("sound only", M4A), ("cut short", &MP4[..MP4.len() - 9]),
+        ("empty", &b""[..]), ("playlist", playlist), ("picture", WEBP), ("cut short", &MP4[..MP4.len() - 9]),
         ("first box only", &MP4[..32]), ("no moov", &no_moov), ("minutes long", &long), ("16000 px wide", &wide),
     ] {
         loses(what, &with(b), &[0]);
     }
+    loses("a video without a picture track", &with(M4A), &[]);
     loses("video as photo", &crafted("backup", |_, v| v[9].data = MP4.to_vec()), &[1]);
     loses("animated photo", &crafted("backup", |_, v| v[9].data = ANIM.to_vec()), &[1]);
     loses("video as sound", &crafted("backup", |_, v| v[10].data = MP4.to_vec()), &[1]);

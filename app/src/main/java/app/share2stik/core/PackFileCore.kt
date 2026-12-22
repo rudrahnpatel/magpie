@@ -23,8 +23,11 @@ object PackFileCore {
     /** [editable] and [notEditable]: stickers whose edit project is in the file, and whose isn't. */
     data class Exported(val bytes: Long, val packs: Int, val stickers: Int, val editable: Int, val notEditable: Int, val warnings: List<String>)
 
-    /** What a backup made now takes: the packs, and what the videos for editing [editable] stickers add. */
-    data class BackupSizes(val bytes: Long, val projectsBytes: Long, val editable: Int)
+    /**
+     * What a backup made now takes: the packs, and what the videos for editing [editable] stickers
+     * add. [leftOut]: stickers whose stored video can't go in.
+     */
+    data class BackupSizes(val bytes: Long, val projectsBytes: Long, val editable: Int, val leftOut: Int)
 
     /** An edit project in an opened file: its media passed the checks, [settings] is still as the file has it. */
     data class Project(val settings: JSONObject, val seconds: Double?)
@@ -83,7 +86,7 @@ object PackFileCore {
         exported(call("pack_file_backup", args(root, token).put("out", out.absolutePath).put("projects", projects)))
 
     fun backupSizes(root: String): BackupSizes =
-        call("pack_file_backup_sizes", args(root)).let { BackupSizes(it.getLong("bytes"), it.getLong("projects_bytes"), it.getInt("editable")) }
+        call("pack_file_backup_sizes", args(root)).let { BackupSizes(it.getLong("bytes"), it.getLong("projects_bytes"), it.getInt("editable"), it.getInt("left_out")) }
 
     /** The biggest a file starting with [head] can be; throws [Refused] when it isn't one of ours. */
     fun sizeLimit(head: File): Long = call("pack_file_size_limit", JSONObject().put("path", head.absolutePath)).getLong("max_bytes")

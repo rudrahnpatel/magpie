@@ -89,7 +89,7 @@ class PackFileViewModel(app: Application) : AndroidViewModel(app) {
         _sizes.value = null
         viewModelScope.launch {
             // Unreadable: the backup itself will say why.
-            _sizes.value = withContext(Dispatchers.IO) { runCatching { PackFileCore.backupSizes(root) }.getOrDefault(PackFileCore.BackupSizes(0, 0, 0)) }
+            _sizes.value = withContext(Dispatchers.IO) { runCatching { PackFileCore.backupSizes(root) }.getOrDefault(PackFileCore.BackupSizes(0, 0, 0, 0)) }
         }
     }
 

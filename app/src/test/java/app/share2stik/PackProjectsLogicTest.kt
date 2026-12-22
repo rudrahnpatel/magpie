@@ -1,6 +1,7 @@
 package app.share2stik
 
 import android.app.Application
+import app.share2stik.core.PackFileCore.BackupSizes
 import app.share2stik.core.PackFileCore.Exported
 import app.share2stik.core.PackFileCore.Opened
 import app.share2stik.core.PackFileCore.Pack
@@ -100,6 +101,15 @@ class PackProjectsLogicTest {
         assertNull("nothing to lose there", PackFileLogic.replaceEditNote(o, setOf(1, 2)))
         assertTrue(PackFileLogic.replaceEditNote(o, setOf(0, 1, 2))!!.startsWith("2 stickers you can edit now can't be fully edited"))
         assertNull(PackFileLogic.replaceEditNote(opened(pack(0, true, 0, without)), setOf(0)))
+    }
+
+    @Test
+    fun whatTheChoiceSays() {
+        fun text(with: Int, not: Int) = PackFileLogic.videosChoice(BackupSizes(1, 3L shl 20, with, not))
+        assertEquals("Adds 3.0 MB for 2 stickers.", text(2, 0))
+        assertEquals("No sticker has one stored.", text(0, 0))
+        assertTrue(text(0, 4).startsWith("4 stickers can't be included"))
+        assertTrue(text(1, 1).startsWith("Adds 3.0 MB for 1 sticker. 1 sticker can't be included"))
     }
 
     @Test

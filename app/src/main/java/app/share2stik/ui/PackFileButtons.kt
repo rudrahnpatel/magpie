@@ -132,11 +132,7 @@ private fun BackupDialog(vm: PackFileViewModel, withVideos: Boolean, onVideos: (
                     Column(Modifier.padding(start = 12.dp)) {
                         Text("Include videos for editing", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            when {
-                                s == null -> "Counting…"
-                                !can -> "No sticker has one stored."
-                                else -> "Adds ${PackFileLogic.size(s.projectsBytes)} for ${PackFileLogic.count(s.editable, "sticker")}"
-                            },
+                            if (s == null) "Counting…" else PackFileLogic.videosChoice(s),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

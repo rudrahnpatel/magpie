@@ -116,7 +116,7 @@ date and place), so `strip_opus_tags` rewrites that Ogg page. The manifest has i
   above normal (2 to 7 MB a video), because the video is encoded by quality and has no fixed ceiling.
 - **Content:** ffmpeg and the player open these later, so each must be what the app writes. Video and
   sound: an mp4 with `ftyp` first, one whole `moov` and an `mdat`, boxes that fill the file exactly, the
-  right kind of track, at most 60 s and 4096 px. `ftyp` first also means ffmpeg can't take it for a
+  right kind of track (`media.mp4` may lack the picture: the app accepts such files), at most 60 s and 4096 px. `ftyp` first also means ffmpeg can't take it for a
   playlist that names other files. Photo: a still WebP of at most 4096 px whose size field is right.
   Only headers are read; the content of the streams isn't decoded.
 - **Settings:** at most 4 KB of JSON. The core reads only which files they name. The app parses them

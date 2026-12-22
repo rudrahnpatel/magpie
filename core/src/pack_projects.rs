@@ -90,7 +90,8 @@ pub fn check_media(path: &Path, role: Role) -> Result<Option<f64>, String> {
     }
     let r = match role {
         Role::Photo(_) => check_photo(&mut f, len).map(|_| None),
-        Role::Video => mp4_info(&mut f, len).filter(|m| m.video && m.side <= MAX_SIDE).map(|m| Some(m.seconds)),
+        // A file with sound but no picture track can be made into a (placeholder) sticker too.
+        Role::Video => mp4_info(&mut f, len).filter(|m| (m.video || m.audio) && m.side <= MAX_SIDE).map(|m| Some(m.seconds)),
         Role::Sound => mp4_info(&mut f, len).filter(|m| m.audio && !m.video).map(|m| Some(m.seconds)),
     };
     r.filter(|s| s.is_none_or(|s| s <= MAX_MEDIA_S)).ok_or_else(|| "its stored video or photo is damaged or of another kind".into())

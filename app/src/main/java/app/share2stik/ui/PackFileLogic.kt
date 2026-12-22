@@ -86,6 +86,13 @@ object PackFileLogic {
 
     private const val NO_VIDEO = "To edit one later, the app has to download its video again or ask you for it; photo stickers can't be edited any more."
 
+    /** Under "Include videos for editing": what it adds, and what it can't. */
+    fun videosChoice(s: PackFileCore.BackupSizes): String {
+        val adds = if (s.editable > 0) "Adds ${size(s.projectsBytes)} for ${count(s.editable, "sticker")}." else null
+        val not = if (s.leftOut > 0) "${count(s.leftOut, "sticker")} can't be included: the stored video or photo is missing, damaged or too big." else null
+        return listOfNotNull(adds, not).joinToString(" ").ifEmpty { "No sticker has one stored." }
+    }
+
     /** The saved notice's word on editing; null when no sticker has a project. */
     fun backupEditNote(r: PackFileCore.Exported): String? = when {
         r.editable == 0 && r.notEditable == 0 -> null
