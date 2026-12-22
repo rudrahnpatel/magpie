@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SOURCE_PREFIX: &str = "src_";
+pub(crate) const SOURCE_PREFIX: &str = "src_";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ProjectRef {
@@ -179,7 +179,7 @@ fn full() -> String {
 }
 
 impl Store {
-    fn sources_root(&self) -> PathBuf {
+    pub(crate) fn sources_root(&self) -> PathBuf {
         self.root.join("sources")
     }
 
@@ -564,7 +564,7 @@ fn dir_size(p: &Path) -> u64 {
 }
 
 /// Moves a flat folder of files, copying when the target is on another filesystem.
-fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::read_dir(from)?.next().is_none() {
         return Err(std::io::Error::other("nothing to keep"));
     }

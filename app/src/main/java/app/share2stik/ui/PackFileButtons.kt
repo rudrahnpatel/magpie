@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,8 +33,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -73,19 +80,22 @@ fun SharePackButton(entry: Core.PackEntry, vm: PackFileViewModel = viewModel()) 
 @Composable
 fun BackupSettingsRow(hasPacks: Boolean, vm: PackFileViewModel = viewModel()) {
     val app = LocalContext.current.getString(R.string.app_name)
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(PACK_FILE_MIME)) { uri -> if (uri != null) vm.backup(uri) }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    // Saveable: the file picker may outlive this screen.
+    var withVideos by rememberSaveable { mutableStateOf(false) }
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(PACK_FILE_MIME)) { uri -> if (uri != null) vm.backup(uri, withVideos) }
     val restore = rememberImport(vm)
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Backup", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Saves all packs to one file where you choose. Uninstalling the app deletes your packs, so back up first and restore afterwards.",
+                "Saves all packs to one file where you choose, if you like with the videos that editing needs. Uninstalling the app deletes your packs, so back up first and restore afterwards.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(
-                    onClick = { runCatching { saver.launch(PackFileLogic.fileName("$app-backup-${LocalDate.now()}", PackFileCore.info.ext)) } },
+                    onClick = { withVideos = false; asking = true },
                     enabled = hasPacks,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("Back up", maxLines = 1) }
@@ -93,6 +103,55 @@ fun BackupSettingsRow(hasPacks: Boolean, vm: PackFileViewModel = viewModel()) {
             }
         }
     }
+    if (asking) BackupDialog(
+        vm, withVideos, { withVideos = it }, onDismiss = { asking = false },
+        onSave = {
+            asking = false
+            runCatching { saver.launch(PackFileLogic.fileName("$app-backup-${LocalDate.now()}", PackFileCore.info.ext)) }
+        },
+    )
+}
+
+/** Asked every time, with the sizes: whether the backup takes the videos for editing along. */
+@Composable
+private fun BackupDialog(vm: PackFileViewModel, withVideos: Boolean, onVideos: (Boolean) -> Unit, onDismiss: () -> Unit, onSave: () -> Unit) {
+    LaunchedEffect(Unit) { vm.loadSizes() }
+    val sizes by vm.sizes.collectAsStateWithLifecycle()
+    val s = sizes
+    val can = s != null && s.editable > 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Back up all packs") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().toggleable(withVideos, enabled = can, role = Role.Checkbox, onValueChange = onVideos).heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = withVideos, onCheckedChange = null, enabled = can)
+                    Column(Modifier.padding(start = 12.dp)) {
+                        Text("Include videos for editing", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (s == null) "Counting…" else PackFileLogic.videosChoice(s),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (can) Text(
+                    if (withVideos) "Stickers can be edited after a restore just like now."
+                    else "Without them the stickers come back, but can't be fully edited. Tick this if you're about to uninstall the app or change phones.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (s != null) Text(
+                    "Backup size: about ${PackFileLogic.size(s.bytes + if (withVideos) s.projectsBytes else 0)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onSave, enabled = s != null) { Text("Choose where to save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Progress and result dialogs plus the share sheet; once, above whatever screen is showing. */

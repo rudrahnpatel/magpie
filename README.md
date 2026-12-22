@@ -73,7 +73,7 @@ looping **animated sticker** with the clip's sound (or a still one).
 - For this the app keeps a short piece of the video (the clip and 5 s on each side, 2 to 5 MB) or the
   photo with each new sticker. *Settings → Edit projects* shows the space used and can clear it;
   the stickers stay, but can't be edited any more.
-- **Older or imported stickers** have no such piece. The app downloads the video again from the
+- **Older or imported stickers** (and ones restored from a backup without videos) have no such piece. The app downloads the video again from the
   sticker's link, or you pick it from the phone, and it finds the old clip by its sound; the old crop
   comes back too if it was recorded. When it can't find the clip it says so. Old photo stickers
   can't be re-edited, only moved or given other emoji.
@@ -140,6 +140,11 @@ Details in [`.notes/long_video_sections.md`](.notes/long_video_sections.md).
 - **Back up**: *Settings → Backup → Back up* saves all packs, unfinished ones too, to one file where
   you choose, and reads it back to check it. **Restore** brings them back with their identifiers, so
   WhatsApp recognises them; packs that are already in the app are kept unless you pick Replace.
+- **Include videos for editing** is asked each time you back up, with its size (2 to 5 MB per sticker,
+  off by default). With it, restored stickers can be edited just like before; without it they come back,
+  but can't be fully edited, and the restore screen says so. Tick it before you uninstall the app or
+  change phones. Shared packs never contain these videos. The phone needs about the backup's size free
+  to make one, and twice that to restore it.
 
 About 0.4 MB per animated sticker with sound, so a full pack of 30 is around 13 MB; still stickers
 are far smaller. Some chat apps offer the file only as a download: save it, then use the Import
@@ -262,7 +267,8 @@ updates* shows the installed version and has **Check now**.
   is set; otherwise it prints the manual steps.
 - Debug builds don't auto-check (they're debug-signed: a release APK can't install over them).
   Going from a debug build to the first release build is a one-time uninstall, which deletes
-  your packs: back them up first (*Settings → Backup*) and restore afterwards.
+  your packs: back them up first (*Settings → Backup*, with **Include videos for editing** ticked to
+  keep them editable) and restore afterwards.
 - R8/minify is off: youtubedl-android, the JNI core and the WhatsApp provider would need keep
   rules, and the APK is almost all native payload, so shrinking saves little.
 

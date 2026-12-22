@@ -153,6 +153,14 @@ private fun BackupContent(vm: PackFileViewModel, s: PackFileViewModel.State.Prev
                 if (o.warnings.size > 8) Quiet("… and ${o.warnings.size - 8} more")
             }
         }
+        PackFileLogic.restoreEditNote(o)?.let { note ->
+            item {
+                Panel {
+                    Text("Editing after the restore", style = MaterialTheme.typography.titleSmall)
+                    Quiet(note)
+                }
+            }
+        }
         if (here > 0) item {
             Panel {
                 Text(if (here == 1) "1 pack is in the app already" else "$here packs are in the app already", style = MaterialTheme.typography.titleSmall)
@@ -168,6 +176,9 @@ private fun BackupContent(vm: PackFileViewModel, s: PackFileViewModel.State.Prev
                     if (s.replace) "The ticked packs go back to how they were in the backup. Stickers added since then are deleted."
                     else "Those packs stay as they are; only missing packs are restored.",
                 )
+                if (s.replace) PackFileLogic.replaceEditNote(o, s.selected)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         items(o.packs, key = { it.index }) { p ->

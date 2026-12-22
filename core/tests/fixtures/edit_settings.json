@@ -1,0 +1,5 @@
+{
+  "video": {"v":1,"kind":"video","photo":null,"has_sound":true,"start_s":0.25,"end_s":1.25,"frame_s":0.5,"crop":{"aspect":"FULL","cx":0.5,"cy":0.25,"scale":0.75,"free":1.5},"animated":true,"fps":15,"remove_bg":true,"cut_model":"ANY","outline":false,"origin_s":13.25},
+  "photo": {"v":1,"kind":"photo","photo":"photo_3.webp","has_sound":true,"start_s":0.5,"end_s":2.5,"frame_s":0,"crop":{"aspect":"TALL","cx":0.5,"cy":0.5,"scale":1},"animated":false,"fps":25,"remove_bg":false,"cut_model":"PERSON","outline":true,"origin_s":0},
+  "silent_photo": {"v":1,"kind":"photo","photo":"photo_0.webp","has_sound":false,"start_s":0,"end_s":0,"frame_s":0,"crop":{"aspect":"SQUARE","cx":0.5,"cy":0.5,"scale":1},"animated":false,"fps":25,"remove_bg":false,"cut_model":"PERSON","outline":true,"origin_s":0}
+}
