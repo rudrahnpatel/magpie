@@ -9,6 +9,7 @@ pub mod clip;
 pub mod edits;
 pub mod links;
 pub mod pack_file;
+mod pack_projects;
 pub mod photo_post;
 pub mod section;
 pub mod sound_match;

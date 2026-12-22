@@ -9,6 +9,14 @@ const WHITE_FIRST: &[u8] = include_bytes!("../tests/fixtures/real_cutout_white_f
 const OPUS: &[u8] = include_bytes!("../tests/fixtures/real_10s.opus");
 const TRAY: &[u8] = include_bytes!("../tests/fixtures/real_tray.png");
 
+// Without edit projects, as most tests want them.
+fn export_backup(st: &Store, out: &Path, token: u64) -> Res<ExportResult> {
+    super::export_backup(st, out, false, token)
+}
+fn commit(st: &Store, staging: &Path, select: &[usize], replace: bool) -> Result<CommitResult, String> {
+    super::commit(st, staging, select, replace, &HashMap::new())
+}
+
 struct Env {
     _dir: TempDir,
     at: PathBuf,
@@ -445,7 +453,7 @@ fn wrong_files() {
 fn newer_format_is_named_as_such() {
     let e = env();
     // Whatever else changed in it: other fields, a container this version would refuse.
-    let mut b = build(&[raw(MANIFEST, json!({"format": FORMAT_ID, "version": 2, "kind": "album"}).to_string().as_bytes()), raw("NEW thing", b"x")]);
+    let mut b = build(&[raw(MANIFEST, json!({"format": FORMAT_ID, "version": FORMAT_VERSION + 1, "kind": "album"}).to_string().as_bytes()), raw("NEW thing", b"x")]);
     b.extend(b"tail");
     refused(&e, &b, FailKind::Newer, "newer version");
     refused(&e, &build(&[raw(MANIFEST, json!({"format": FORMAT_ID, "version": 0}).to_string().as_bytes())]), FailKind::Damaged, "");
@@ -756,3 +764,7 @@ fn replacing_a_pack_releases_its_edit_projects() {
     assert_eq!(commit(&a.st, &a.staging(), &[at(&two)], true).unwrap().replaced, 1);
     assert!(a.sources().is_empty());
 }
+
+/// Backups with edit projects.
+#[path = "pack_projects_tests.rs"]
+mod projects_tests;
