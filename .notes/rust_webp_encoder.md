@@ -15,7 +15,7 @@ threads (0.5-3 s on the host), without the size-model probes.
 - Settings → Animated stickers → **Sharper encoder** (on by default). Off = the old ffmpeg path.
 - Cut-outs (Remove background) keep their own `PictureEncoder` (ffmpeg) pipeline.
 - Licence: the idea comes from lolocomotive/stickers' `sticker_encoder.cpp`, which is
-  **GPL-3.0**, while this crate is MIT. Its code was **not read or copied**: this is an independent
+  **GPL-3.0**, while this crate was MIT then (GPL-3.0 since 2026-12-22). Its code was **not read or copied**: this is an independent
   implementation from a written description of the algorithm (block deltas, the tolerance
   formula, the size search, fps floors). The block metric, the reference canvas, the blend-safety
   rule, the refinement pass and the soften selection are our own design. libwebp (via

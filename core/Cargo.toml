@@ -3,7 +3,7 @@ name = "share2stik_core"
 version = "0.1.0"
 edition = "2021"
 description = "Core logic for share2stik: URL parsing, clip rules, waveform peaks, sticker pack store and WhatsApp file validation"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -309,3 +309,12 @@ More in [`.notes/share2stik_architecture.md`](.notes/share2stik_architecture.md)
 - Up to 30 stickers per pack and 10 packs (WhatsApp limits). A pack is animated or still, never mixed.
 - WhatsApp may show only packs it can validate: if it rejects a pack, its error message is shown.
 - The in-app updater is off until a GitHub repo is set (see *Releases & updates*).
+
+## Licence
+
+Copyright (C) 2026 Rudra Patel. Magpie is free software under the
+[GNU General Public License v3.0](LICENSE): you may use, change and share it, and if you share it, changed or not,
+you share its source under the same licence. It comes without any warranty.
+
+Parts by others keep their own licences, among them youtubedl-android (GPL-3.0), libwebp (BSD-3-Clause),
+Google Sans Flex (SIL Open Font License) and Google ML Kit (Google's own terms, not open source).
