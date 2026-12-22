@@ -137,4 +137,6 @@ dependencies {
     implementation(libs.mlkit.subject.segmentation)
     implementation(libs.mlkit.selfie.segmentation)
     testImplementation(libs.junit)
+    // Real Canvas, Bitmap and org.json on the host, for the sticker-picture and settings tests.
+    testImplementation(libs.robolectric)
 }
