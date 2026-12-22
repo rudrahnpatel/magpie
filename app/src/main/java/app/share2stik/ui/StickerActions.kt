@@ -47,16 +47,13 @@ import androidx.compose.ui.unit.dp
 import app.share2stik.core.Core
 
 /**
- * What can be done to a sticker, for the whole screen: the pencil edits, a cut-out's second button puts
- * its background back, holding opens the sheet with everything else. The pencil opens the editor at
- * once when the sticker's source is stored; otherwise the sheet, which says what is still possible.
+ * What can be done to a sticker, for the whole screen: the pencil (or holding the picture) opens the sheet
+ * with everything, the same for every sticker, whatever is stored about it; a cut-out's second button
+ * puts its background back.
  */
-class StickerActions internal constructor(private val sheet: MutableState<String?>, private val flip: MutableState<String?>, private val openEditor: (EditTarget) -> Unit, private val vm: MainViewModel) {
+class StickerActions internal constructor(private val sheet: MutableState<String?>, private val flip: MutableState<String?>) {
     fun open(entry: Core.PackEntry, s: Core.Sticker) { sheet.value = key(entry, s) }
     fun flip(entry: Core.PackEntry, s: Core.Sticker) { flip.value = key(entry, s) }
-    fun edit(entry: Core.PackEntry, s: Core.Sticker) {
-        if (s.editWay() == EditWay.PROJECT) openEditor(vm.target(entry, s)) else open(entry, s)
-    }
 }
 
 private fun key(e: Core.PackEntry, s: Core.Sticker) = "${e.pack.identifier}/${s.id}"
@@ -102,7 +99,7 @@ fun rememberStickerActions(vm: MainViewModel, packs: List<Core.PackEntry>, onEdi
     packs.find(flip.value)?.let { (entry, s) ->
         FlipDialog(entry, s, onClose = { flip.value = null }) { keepBoth -> flip.value = null; vm.flipBackground(vm.target(entry, s), !s.cutout, keepBoth) }
     }
-    return remember(onEditPhoto) { StickerActions(sheet, flip, open, vm) }
+    return remember { StickerActions(sheet, flip) }
 }
 
 /** One-tap background change: replace the sticker, or keep both next to each other. */

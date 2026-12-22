@@ -105,12 +105,8 @@ fun StickerTile(entry: Core.PackEntry, s: Core.Sticker, vm: MainViewModel, playe
                 )
             }
             Spacer(Modifier.weight(1f))
-            // The sheet says what a copy is before it's changed.
-            if (copy) FootButton(Icons.Outlined.Edit, "Change this copy") { player.stop(); actions.open(entry, s) }
-            else {
-                if (s.cutout && s.editWay() == EditWay.PROJECT) FootButton(Icons.Outlined.Wallpaper, "Restore background") { player.stop(); actions.flip(entry, s) }
-                FootButton(Icons.Outlined.Edit, "Edit sticker") { player.stop(); actions.edit(entry, s) }
-            }
+            if (!copy && s.cutout && s.editWay() == EditWay.PROJECT) FootButton(Icons.Outlined.Wallpaper, "Restore background") { player.stop(); actions.flip(entry, s) }
+            FootButton(Icons.Outlined.Edit, if (copy) "Change this copy" else "Edit sticker") { player.stop(); actions.open(entry, s) }
         }
     }
 }
