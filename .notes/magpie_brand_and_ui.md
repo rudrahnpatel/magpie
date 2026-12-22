@@ -69,7 +69,13 @@ it places dialogs itself.
 ## README screenshots and launch video
 Both come from `ScreenshotsTest`, never from a phone: real screens, made-up stickers, nobody's reels.
 - `docs/screens/*.png`: shots of `w360`, reduced to 256 colours.
-- `promo()` (`-Pmagpie.shots=DIR -Pmagpie.promo=1`) draws the editor moving, 15 frames a second: crop and clip, text,
-  Remove background. The video's screen scenes are these frames, so they can't drift from the app.
-- The video (HyperFrames project, own music and sounds from sine waves, so no copyright claims) is in the gitignored
-  `brag-output/`.
+- `promo()` (`-Pmagpie.shots=DIR -Pmagpie.promo=FRAMES`) draws the editor moving, 15 frames a second: crop and clip,
+  then Remove background. FRAMES is a folder with a real clip's frames (names in the test's comment), so the video
+  shows the app working on real footage and its screens can't drift from the app.
+- The video's story is the app's point: you're scrolling, one second of a reel is perfect, you keep it as a sticker, and
+  later a chat needs exactly that. A first version opened on a loud sticker in a chat with drawn characters: it sold the
+  sound, not the point, and looked cheap.
+- Clips and sound effects are from Mixkit, each checked as "Free License" (its "Restricted" clips are not allowed in
+  ads); the music is made from sine waves. Sources are listed in `brag-output/v2/sources.txt`.
+- The dog's cut-out in the video was made on a computer (two models, steadied over time), not by the app.
+- The project (HyperFrames) is in the gitignored `brag-output/`.

@@ -2,6 +2,7 @@ package app.share2stik
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
@@ -27,6 +28,7 @@ import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.Aspect
 import app.share2stik.media.Caption
 import app.share2stik.media.Crop
+import app.share2stik.media.CutModel
 import app.share2stik.media.MaskCache
 import app.share2stik.media.SourceMedia
 import app.share2stik.media.StickerImage
@@ -107,53 +109,47 @@ class ScreenshotsTest {
         library(); video(); photo()
     }
 
-    /** Moving screens for the launch video, 15 frames a second: PNGs named clip-000, text-000, cut-000 … */
+    /**
+     * Moving screens for the launch video, 15 frames a second: PNGs named clip-000, cut-000 …
+     * -Pmagpie.promo=DIR holds a real clip's frames: reel-000.jpg (720x1280, the 4:3 part to keep in its middle), keep-000.jpg (that part) and cutout-000.png (512x512).
+     */
     @Test
     fun promo() {
-        assumeTrue("set -Pmagpie.promo=1 for the video's frames", System.getProperty("magpie.promo") != null)
+        val dir = System.getProperty("magpie.promo")?.let(::File)
+        assumeTrue("set -Pmagpie.promo=DIR for the video's frames", dir != null)
         tag = "promo"
         RuntimeEnvironment.setQualifiers("w360dp-h780dp-xhdpi")
-        launch(); setPacks(packs())
+        val count = dir!!.list()!!.count { it.startsWith("reel-") }
+        fun art(name: String, i: Int, ext: String = "jpg") = File(dir, "$name-${"%03d".format(i % count)}.$ext").let { checkNotNull(BitmapFactory.decodeFile(it.path)) { "no $it" } }
+        fun small(i: Int) = Bitmap.createScaledBitmap(art("reel", i), 180, 320, true)
+        launch(); setPacks(emptyList())
         fun ease(x: Float) = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
-        fun beat(i: Int) = i / 15f * 1.6f
-        fun loud(i: Int) = 0.6f + 0.4f * Math.abs(Math.sin(i * 0.9)).toFloat()
-        val base = ready().let { it.copy(media = SourceMedia(it.media.video, "When the kettle has had enough", null, it.media.jobDir), replay = null) }
+        val base = ready().let { it.copy(media = SourceMedia(it.media.video, "He heard bath time", null, it.media.jobDir), replay = null) }
         flow<Editor>(vm, "_editor").value = base
-        flow<Filmstrip>(vm, "_filmstrip").value = Filmstrip(base.media.video.path, 0.0, 30.0, List(8) { FakeArt.scene(180, 320, 1, it * .3f, if (it in 2..4) 1f else 0f).asImageBitmap() })
-        film(FakeArt.scene(720, 1280, 1))
-        val square = Crop(Aspect.SQUARE, .5f, .5f, 1f)
+        flow<Filmstrip>(vm, "_filmstrip").value = Filmstrip(base.media.video.path, 0.0, 30.0, List(8) { small(it * count / 8).asImageBitmap() })
+        film(art("reel", 0))
+        val wide = Crop(Aspect.STANDARD, .5f, .5f, 1f)
         for (i in 0 until 48) {
-            val a = ease((i - 6) / 20f)
-            val b = ease((i - 28) / 14f)
-            flow<Editor>(vm, "_editor").value = base.copy(crop = if (i < 28) Crop(Aspect.FULL, .5f, .5f, 1f, .5625f + .4375f * a) else square, range = Core.Range(8.9 - 1.6 * b, 13.9 - 2.6 * b))
-            windows().flatMap { views(it.first).toList() }.filterIsInstance<PlayerView>().forEach { it.foreground = BitmapDrawable(app.resources, FakeArt.scene(720, 1280, 1, beat(i), loud(i))) }
+            val a = ease((i - 6) / 16f)
+            val b = ease((i - 25) / 14f)
+            flow<Editor>(vm, "_editor").value = base.copy(crop = if (i < 25) Crop(Aspect.FULL, .5f, .5f, 1f, .5625f + (4 / 3f - .5625f) * a) else wide, range = Core.Range(8.9 + 1.2 * b, 13.9 - .8 * b))
+            windows().flatMap { views(it.first).toList() }.filterIsInstance<PlayerView>().forEach { it.foreground = BitmapDrawable(app.resources, art("reel", i)) }
             frame("clip", i)
         }
-        fun pic(i: Int) = StickerImage.compose(FakeArt.scene(512, 512, 1, beat(i), loud(i)), Crop(), VideoSize(512, 512), false)
-        fun words(n: Int, y: Float, size: Float) = Caption(listOf(TextLayer("ABSOLUTELY NOT".take(n), .5f, y, size)))
-        val range = Core.Range(7.3, 11.3)
-        flow<Editor>(vm, "_editor").value = base.copy(crop = square, range = range, preview = pic(0)); pump()
-        check(click("Text") && click("Add text"))
-        for (i in 0 until 48) {
-            val d = ease((i - 20) / 14f)
-            val z = ease((i - 34) / 9f)
-            flow<Editor>(vm, "_editor").value = base.copy(crop = square, range = range, preview = pic(i), caption = words((i - 2).coerceIn(0, 14), .5f + .37f * d, 40f + 18f * z))
-            frame("text", i)
-        }
-        val said = words(14, .87f, 58f)
-        val fin = base.copy(crop = square, range = range, caption = said, finishing = true, preview = pic(0))
+        fun pic(i: Int) = art("keep", i).let { StickerImage.compose(it, Crop(Aspect.FULL), VideoSize(it.width, it.height), false) }
+        val fin = base.copy(crop = wide, range = Core.Range(10.1, 13.1), finishing = true, cutModel = CutModel.ANY, preview = pic(0))
         flow<Editor>(vm, "_editor").value = fin; pump(); scroll(330f)
         fun done(b: Bitmap, i: Int): Editor.Variants {
-            val f = File(app.cacheDir, "promo$i.png").apply { outputStream().use { said.drawOn(b).compress(Bitmap.CompressFormat.PNG, 100, it) } }
-            return Editor.Variants("k", mapOf(1 to AnimatedSticker.Result(f, 20, AnimatedSticker.Rung(62, 320), 470_000, 80, 4000)))
+            val f = File(app.cacheDir, "promo$i.png").apply { outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            return Editor.Variants("k", mapOf(1 to AnimatedSticker.Result(f, 20, AnimatedSticker.Rung(62, 320), 470_000, 80, 3000)))
         }
         for (i in 0 until 48) {
             val on = i >= 12
-            val cut = i >= 27
-            val b = if (cut) FakeArt.cutout(1, beat(i), loud(i)) else pic(i)
+            val cut = i >= 24
+            val b = if (cut) art("cutout", i, "png") else pic(i)
             flow<Editor>(vm, "_editor").value = fin.copy(
                 removeBg = on, preview = b, variants = if (on && !cut) Editor.Variants() else done(b, i),
-                cutProgress = if (on && !cut) MaskCache.Progress(((i - 11) * 4).coerceAtMost(60), 60) else null,
+                cutProgress = if (on && !cut) MaskCache.Progress(((i - 11) * 5).coerceAtMost(60), 60) else null,
             )
             frame("cut", i)
         }
