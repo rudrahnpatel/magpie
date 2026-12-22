@@ -28,9 +28,9 @@ fn ffmpeg_webp_and_png_pass() {
     assert_eq!((t.width, t.height), (96, 96));
 }
 
-/// Made on the phone with the app's bundled ffmpeg (libwebp_anim, 15 fps, 2 s, q40, 512 px).
+/// A mock sticker (`fixtures/make_mock_stickers.py`) from ffmpeg's libwebp_anim: 15 fps, 2 s, q40, 512 px.
 #[test]
-fn phone_animated_webp_passes() {
+fn ffmpeg_animated_webp_passes() {
     let a = validate::check_animated_sticker(&fixture("real_anim_15fps.webp")).unwrap();
     assert_eq!(a.frame_count, 30);
     assert!(a.duration_ms <= 2000 && a.min_frame_ms >= 66, "{a:?}");
@@ -66,10 +66,9 @@ fn first_frame_box(b: &[u8]) -> (u32, u32) {
 }
 
 /// The sticker picture must fill the canvas on its long axis (the user's crop *is* the sticker).
-/// The old "shrink to save bytes" output (phone-made) fails this. The `real_anim_fill_*` files
-/// were made by host ffmpeg 8 with the app's exact filter graph (`AnimatedSticker.encode`:
-/// crop → detail 384/320 → back up to 512×512 / 512×288 → rounded mask → pad → outline →
-/// blink pixel), 12 fps, 3 s, q30.
+/// `real_anim_padded.webp` is what the old "shrink to save bytes" output looked like, and fails.
+/// The `real_anim_fill_*` files have the shape the app gives its stickers (rounded, outlined,
+/// corner marks; 12 fps, 3 s, q30). All are mock stickers from `fixtures/make_mock_stickers.py`.
 #[test]
 fn picture_fills_the_canvas() {
     let (w, h) = first_frame_box(&fixture("real_anim_padded.webp"));
@@ -99,7 +98,7 @@ fn cutout_with_aligned_streams_passes() {
     validate::check_new_animated_sticker(&fixture("real_cutout_ok.webp")).unwrap();
 }
 
-/// Ordinary stickers (ffmpeg, phone-made, padded 16:9 and 1:1) keep passing the first-frame check.
+/// Ordinary stickers (edge to edge, padded 16:9 and 1:1) keep passing the first-frame check.
 #[test]
 fn plain_first_frames_pass_content_check() {
     for f in ["real_anim_15fps.webp", "real_anim_fill_16x9.webp", "real_anim_fill_1x1.webp"] {
