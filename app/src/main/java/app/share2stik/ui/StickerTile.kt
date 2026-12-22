@@ -105,7 +105,7 @@ fun StickerTile(entry: Core.PackEntry, s: Core.Sticker, vm: MainViewModel, playe
                 )
             }
             Spacer(Modifier.weight(1f))
-            if (!copy && s.cutout && s.editWay() == EditWay.PROJECT) FootButton(Icons.Outlined.Wallpaper, "Restore background") { player.stop(); actions.flip(entry, s) }
+            if (!copy && s.cutout && s.madeAs != "photo" && s.editWay() == EditWay.PROJECT) FootButton(Icons.Outlined.Wallpaper, "Restore background") { player.stop(); actions.flip(entry, s) }
             FootButton(Icons.Outlined.Edit, if (copy) "Change this copy" else "Edit sticker") { player.stop(); actions.open(entry, s) }
         }
     }

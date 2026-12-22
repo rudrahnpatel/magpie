@@ -4,54 +4,70 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.LruCache
+import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Text written on a sticker, at its top and bottom: white letters with a black edge, readable on
- * any picture and any chat background. The size fits itself, so there is nothing to set.
- */
-data class Caption(val top: String = "", val bottom: String = "") {
-    val isEmpty get() = top.isEmpty() && bottom.isEmpty()
+/** One text on the 512 canvas: its centre as fractions of the canvas, its letters' [size] in canvas px. */
+data class TextLayer(val text: String, val x: Float = 0.5f, val y: Float = 0.5f, val size: Float = SIZE) {
+    companion object {
+        const val SIZE = 60f
+        const val MIN = 24f
+        const val MAX = 200f
+    }
+}
 
-    /** As drawn and stored: one line each, no control characters, no spaces around it, never over [MAX_CHARS]. */
-    fun clean() = Caption(cleanLine(top), cleanLine(bottom))
+/**
+ * The texts on a sticker, each moved and sized on its own: white letters with a black edge, readable
+ * on any picture and any chat background. Places are on the sticker's canvas, not on the picture, so
+ * a text can sit in the empty strip next to a wide one. It never leaves the canvas: WhatsApp would cut it.
+ */
+data class Caption(val layers: List<TextLayer> = emptyList()) {
+    val isEmpty get() = layers.isEmpty()
+
+    /** As drawn and stored: no empty ones, no control characters, everything within its limits. */
+    fun clean() = Caption(
+        layers.mapNotNull { l ->
+            val t = limit(typed(l.text).trim().replace(Regex(" {2,}"), " ")).trim()
+            if (t.isEmpty()) null else TextLayer(t, frac(l.x), frac(l.y), size(l.size))
+        }.take(MAX_LAYERS),
+    )
+
+    /** All of it as one line, null without words. */
+    fun words(): String? = clean().layers.joinToString(" ") { it.text }.ifEmpty { null }
 
     /** Null when there's nothing to store. */
-    fun toJson(): JSONObject? = if (isEmpty) null else JSONObject().put("top", top).put("bottom", bottom)
+    fun toJson(): JSONObject? = if (isEmpty) null else JSONObject().put("layers", JSONArray().also { a ->
+        layers.forEach { a.put(JSONObject().put("text", it.text).put("x", it.x.toDouble()).put("y", it.y.toDouble()).put("size", it.size.toDouble())) }
+    })
 
-    /**
-     * Draws both texts on the 512 canvas whose picture spans [picTop]..[picBottom]. A text goes into
-     * the empty strip next to a wide picture as far as it fits, and only then over the picture.
-     */
-    fun draw(c: Canvas, picTop: Float, picBottom: Float) {
-        val t = clean()
-        val side = StickerImage.SIDE.toFloat()
-        if (t.top.isNotEmpty()) fit(t.top).let { it.draw(c, topY(picTop, it.height)) }
-        if (t.bottom.isNotEmpty()) fit(t.bottom).let { it.draw(c, bottomY(picBottom, it.height, side)) }
-    }
+    /** A new empty text where there's likely room: bottom, then top, then the middle. */
+    fun plusLayer() = Caption(layers + TextLayer("", y = listOf(0.89f, 0.11f, 0.5f, 0.7f)[layers.size.coerceAtMost(3)]))
 
-    /** [draw] for a cut-out, whose picture is whatever isn't transparent. */
-    fun drawOn(bmp: Bitmap): Bitmap {
-        if (clean().isEmpty) return bmp
-        val out = if (bmp.isMutable) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true)
-        val w = out.width
-        val px = IntArray(w * out.height).also { out.getPixels(it, 0, w, 0, 0, w, out.height) }
-        val first = px.indexOfFirst { (it ushr 24) > 32 }
-        val last = px.indexOfLast { (it ushr 24) > 32 }
-        val rows = if (first < 0) 0 to out.height else first / w to last / w + 1
-        draw(Canvas(out), rows.first.toFloat(), rows.second.toFloat())
-        return out
+    fun with(i: Int, f: (TextLayer) -> TextLayer) = Caption(layers.mapIndexed { k, l -> if (k == i) f(l) else l })
+
+    fun draw(c: Canvas) = clean().layers.forEach { l -> block(l).let { b -> b.draw(c, place(l, b)) } }
+
+    /** A copy of [bmp] with the texts on it; [bmp] itself when there are none. */
+    fun drawOn(bmp: Bitmap): Bitmap = if (clean().isEmpty) bmp else bmp.copy(Bitmap.Config.ARGB_8888, true).also { draw(Canvas(it)) }
+
+    /** The topmost text at a point of the canvas ([slack] px around it count too), or null. */
+    fun at(px: Float, py: Float, slack: Float = 18f): Int? = layers.indices.lastOrNull { i ->
+        layers[i].text.isNotBlank() && bounds(layers[i]).apply { inset(-slack, -slack) }.contains(px, py)
     }
 
     private class Block(val layout: StaticLayout, val paint: TextPaint) {
-        val height get() = layout.height
-        fun draw(c: Canvas, y: Float) {
+        val width = (0 until layout.lineCount).maxOf { layout.getLineWidth(it) }
+        val height get() = layout.height.toFloat()
+        fun draw(c: Canvas, at: RectF) {
             c.save()
-            c.translate(PAD_X.toFloat(), y)
+            // The lines are centred in the full width: only the words' own box counts.
+            c.translate(at.centerX() - layout.width / 2f, at.top)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = paint.textSize * EDGE
             paint.color = Color.BLACK
@@ -65,43 +81,71 @@ data class Caption(val top: String = "", val bottom: String = "") {
 
     companion object {
         const val MAX_CHARS = 60
-        private const val PAD_X = 14
-        /** Room for the black edge between the text and the canvas edge. */
-        private const val PAD_Y = 6f
+        const val MAX_LAYERS = 4
+        /** Between a text and the canvas edge: the black edge of the biggest letters needs it. */
+        private const val PAD = 8f
         private const val EDGE = 0.17f
-        private const val BIGGEST = 72
-        private const val SMALLEST = 28
-        /** The most of the canvas one text may take: top and bottom together leave the middle free. */
-        const val MAX_HEIGHT = 152
+        private const val WIDTH = StickerImage.SIDE - 28
 
         /** What a text field keeps while typing: a space at the end is still wanted there. */
         fun typed(t: String) = limit(t.map { if (it.isWhitespace() || it.isISOControl()) ' ' else it }.joinToString(""))
 
-        private fun cleanLine(t: String) = limit(typed(t).trim().replace(Regex(" {2,}"), " ")).trim()
-
         /** The first [MAX_CHARS], without cutting an emoji in half. */
         private fun limit(t: String) = t.take(MAX_CHARS).let { if (it.length < t.length && it.last().isHighSurrogate()) it.dropLast(1) else it }
 
-        fun fromJson(o: JSONObject?) = Caption(o?.optString("top").orEmpty(), o?.optString("bottom").orEmpty()).clean()
+        private fun frac(v: Float) = if (v.isFinite()) v.coerceIn(0f, 1f) else 0.5f
+        private fun size(v: Float) = if (v.isFinite()) v.coerceIn(TextLayer.MIN, TextLayer.MAX) else TextLayer.SIZE
 
-        fun topY(picTop: Float, h: Int) = maxOf(PAD_Y, picTop - h - PAD_Y)
-        fun bottomY(picBottom: Float, h: Int, side: Float) = minOf(side - h - PAD_Y, picBottom + PAD_Y)
+        fun fromJson(o: JSONObject?): Caption {
+            val a = o?.optJSONArray("layers") ?: return old(o)
+            return Caption((0 until minOf(a.length(), MAX_LAYERS)).mapNotNull { a.optJSONObject(it) }.map {
+                TextLayer(it.optString("text"), it.optDouble("x", 0.5).toFloat(), it.optDouble("y", 0.5).toFloat(), it.optDouble("size", TextLayer.SIZE.toDouble()).toFloat())
+            }).clean()
+        }
 
-        /** The biggest size at which [t] keeps its words whole and stays within [MAX_HEIGHT]. */
-        private fun fit(t: String): Block {
-            val width = StickerImage.SIDE - 2 * PAD_X
-            var size = BIGGEST
+        /** Stickers from the first version with text had one at the top and one at the bottom. */
+        private fun old(o: JSONObject?) = Caption(listOf(TextLayer(o?.optString("top").orEmpty(), y = 0.11f), TextLayer(o?.optString("bottom").orEmpty(), y = 0.89f))).clean()
+
+        /** The words' box on the canvas, moved inside it when the wanted place would cut them. */
+        fun bounds(l: TextLayer): RectF = place(l, block(l))
+
+        /** The size [l] is really drawn at: smaller than asked when its words wouldn't fit. */
+        fun drawnSize(l: TextLayer): Float = block(l).paint.textSize
+
+        /** [l] with its place and size as drawn, so the next drag starts from what's seen. */
+        fun settled(l: TextLayer): TextLayer = bounds(l).let { l.copy(x = it.centerX() / StickerImage.SIDE, y = it.centerY() / StickerImage.SIDE, size = drawnSize(l)) }
+
+        private fun place(l: TextLayer, b: Block): RectF {
+            val side = StickerImage.SIDE.toFloat()
+            fun mid(v: Float, len: Float) = if (len + 2 * PAD >= side) side / 2 else (v * side).coerceIn(PAD + len / 2, side - PAD - len / 2)
+            val cx = mid(l.x, b.width)
+            val cy = mid(l.y, b.height)
+            return RectF(cx - b.width / 2, cy - b.height / 2, cx + b.width / 2, cy + b.height / 2)
+        }
+
+        private val blocks = LruCache<Pair<String, Float>, Block>(24)
+
+        /** The biggest size up to the wanted one at which the words stay whole and on the canvas. */
+        @Synchronized
+        private fun block(l: TextLayer): Block {
+            val key = l.text to l.size
+            blocks.get(key)?.let { return it }
+            var size = size(l.size)
             while (true) {
                 val p = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                    textSize = size.toFloat()
+                    textSize = size
                     typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
                     strokeJoin = Paint.Join.ROUND
                 }
-                val l = StaticLayout.Builder.obtain(t, 0, t.length, p, width).setAlignment(Layout.Alignment.ALIGN_CENTER)
+                val y = StaticLayout.Builder.obtain(l.text, 0, l.text.length, p, WIDTH).setAlignment(Layout.Alignment.ALIGN_CENTER)
                     .setIncludePad(false).setLineSpacing(0f, 0.95f).build()
-                val whole = t.split(' ').all { p.measureText(it) <= width }
-                if (size <= SMALLEST || whole && l.height <= MAX_HEIGHT) return Block(l, p)
-                size -= 4
+                // The lines as laid out count too: Gujarati and Hindi can come out wider than they measure.
+                val fits = y.height <= StickerImage.SIDE - 2 * PAD && (0 until y.lineCount).all { y.getLineWidth(it) <= WIDTH } &&
+                    l.text.split(' ').all { p.measureText(it) <= WIDTH }
+                if (size <= TextLayer.MIN || fits) {
+                    return Block(y, p).also { blocks.put(key, it) }
+                }
+                size = (size - 2).coerceAtLeast(TextLayer.MIN)
             }
         }
     }

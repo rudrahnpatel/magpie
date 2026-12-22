@@ -107,11 +107,9 @@ object CutoutEncode {
             fun even(v: Float) = max(2, (v / 2).roundToInt() * 2)
             "scale=${even(cw * k)}:${even(ch * k)}:flags=lanczos,scale=$cw:$ch:flags=bicubic"
         } else "scale=$cw:$ch:flags=lanczos"
-        // The layer over the subject: the corner marks and the caption, so it's named by both the caption and its place.
-        val top = place[1].toFloat()
-        val bottom = (place[1] + ch).toFloat()
-        val dots = File(work, if (job.caption.isEmpty) "cut_dots.png" else "cut_dots_${Integer.toHexString("${job.caption}|$top|$bottom".hashCode())}.png")
-        if (!dots.exists()) writeDots(dots, job.caption, top, bottom)
+        // The layer over the subject: the corner marks and the texts.
+        val dots = File(work, if (job.caption.isEmpty) "cut_dots.png" else "cut_dots_${Integer.toHexString(job.caption.hashCode())}.png")
+        if (!dots.exists()) writeDots(dots, job.caption)
         val blink = File(work, "cut_blink_$variant.png")
         if (!blink.exists()) writeBlink(blink, 5 - variant)
         val k0 = cut.masks.firstIndex(job.startS)
@@ -151,11 +149,11 @@ object CutoutEncode {
         tmp.renameTo(f)
     }
 
-    private fun writeDots(f: File, caption: Caption, top: Float, bottom: Float) {
+    private fun writeDots(f: File, caption: Caption) {
         val o = Bitmap.createBitmap(StickerImage.SIDE, StickerImage.SIDE, Bitmap.Config.ARGB_8888)
         val s = StickerImage.SIDE.toFloat()
         Canvas(o).apply {
-            caption.draw(this, top, bottom)
+            caption.draw(this)
             val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
             for ((x, y) in listOf(0f to 0f, s - 2f to 0f, 0f to s - 2f, s - 2f to s - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }

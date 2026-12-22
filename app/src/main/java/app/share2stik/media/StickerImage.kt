@@ -190,7 +190,7 @@ object StickerImage {
         }
         c.restore()
         if (outline) c.drawRoundRect(inset, radius, radius, outlinePaint(edge.stroke))
-        caption.draw(c, box.top, box.bottom)
+        caption.draw(c)
         return out
     }
 
@@ -232,7 +232,7 @@ object StickerImage {
             val box = RectF((SIDE - cw) / 2f, (SIDE - ch) / 2f, (SIDE + cw) / 2f, (SIDE + ch) / 2f)
             box.inset(edge.inset, edge.inset)
             if (outline) drawRoundRect(box, radius, radius, outlinePaint(edge.stroke))
-            caption.draw(this, (SIDE - ch) / 2f, (SIDE + ch) / 2f)
+            caption.draw(this)
             val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
             for ((x, y) in listOf(0f to 0f, SIDE - 2f to 0f, 0f to SIDE - 2f, SIDE - 2f to SIDE - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }

@@ -60,7 +60,8 @@ class Shapes(val chosen: Aspect, val enabled: Boolean, val onChoose: (Aspect) ->
  * The frame of every screen that makes a sticker. The picture ([stage], [ratio] wide by high) stays at
  * the top and [bar], with the button that finishes, at the bottom; only the settings between them
  * scroll. A tall picture has the shapes at its side, where there's room anyway. On a phone lying on
- * its side the picture is on the left. [stage] null: a screen without one.
+ * its side the picture is on the left. [stage] null: a screen without one. [keep]: the picture shrinks
+ * instead of leaving while the keyboard is up, for typing that shows on it.
  */
 @Composable
 fun MakeLayout(
@@ -69,6 +70,7 @@ fun MakeLayout(
     shapes: Shapes?,
     stage: (@Composable BoxScope.() -> Unit)?,
     bar: @Composable ColumnScope.() -> Unit,
+    keep: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // With the keyboard up there's room for the field being typed in, not for the picture too.
@@ -79,7 +81,7 @@ fun MakeLayout(
             Box(Modifier.weight(0.42f).fillMaxHeight().padding(start = Magpie.Edge, end = 8.dp, bottom = 12.dp)) { Stage(ratio, shapes, all, side = true, stage) }
             Pane(Modifier.weight(0.58f).fillMaxHeight(), bar, content)
         } else Column {
-            if (stage != null && !typing) Box(Modifier.padding(start = Magpie.Edge, end = Magpie.Edge, bottom = 12.dp)) { Stage(ratio, shapes, all * 0.44f, side = ratio < 0.85f, stage) }
+            if (stage != null && (keep || !typing)) Box(Modifier.padding(start = Magpie.Edge, end = Magpie.Edge, bottom = 12.dp)) { Stage(ratio, shapes, all * if (typing) 0.2f else 0.44f, side = ratio < 0.85f, stage) }
             Pane(Modifier.weight(1f).fillMaxWidth(), bar, content)
         }
     }

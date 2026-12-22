@@ -256,13 +256,16 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     val origin = if (edit != null) s.origin else 0.0
 
     var picking by rememberSaveable { mutableStateOf(false) }
+    var texting by rememberSaveable(s.media.jobDir.path) { mutableStateOf(false) }
+    var textChosen by rememberSaveable(s.media.jobDir.path) { mutableStateOf<Int?>(null) }
     val v = s.video
     // Step 1: which part, which piece of the picture, and the words. Nothing is encoded yet.
     if (!s.finishing) MakeLayout(
-        Modifier, ratio = if (v != null) v.width.toFloat() / v.height else 9f / 16f,
-        shapes = Shapes(s.crop.aspect, enabled = v != null) { vm.setCrop(Crop(it)) },
+        Modifier, ratio = if (texting) 1f else if (v != null) v.width.toFloat() / v.height else 9f / 16f, keep = texting,
+        shapes = if (texting) null else Shapes(s.crop.aspect, enabled = v != null) { vm.setCrop(Crop(it)) },
         stage = {
-            AndroidView(
+            if (texting) TextStage(s.preview, s.caption, textChosen, true, { textChosen = it }, vm::setCaption)
+            else AndroidView(
                 factory = { c ->
                     PlayerView(c).apply {
                         useController = false
@@ -274,10 +277,15 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                 modifier = Modifier.fillMaxSize(),
                 onRelease = { it.player = null },
             )
-            if (v != null) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
+            if (v != null && !texting) CropOverlay(s.crop, v, onChange = vm::setCrop, modifier = Modifier.fillMaxSize())
         },
         bar = { MainButton("Next", { playing = false; vm.next() }, Modifier.fillMaxWidth()) },
     ) {
+        StageSwitch(texting, true) { texting = it; playing = false }
+        if (texting) {
+            TextPanel(s.caption, textChosen, true, { textChosen = it }, vm::setCaption)
+            return@MakeLayout
+        }
         s.editNote?.let { Remark(it) }
         ClipHead(playing, { playing = !playing }, s.range, origin)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -293,7 +301,6 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             )
             s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
         }
-        CaptionPick(s.caption, true, vm::setCaption, s.preview)
         DebugPanelIfOn(vm)
     }
     // Step 2: the sticker itself, and what changes how it's made.
@@ -344,7 +351,7 @@ private fun StickerStage(s: Editor.Ready) {
         val shown = done ?: v.results.minByOrNull { abs(it.key - s.motionStop) }?.value
         when {
             s.animated && shown != null -> AnimatedWebp(shown.file, Modifier.fillMaxSize().padding(10.dp))
-            s.preview != null -> Image(s.preview.asImageBitmap(), "Sticker", Modifier.fillMaxSize().padding(10.dp))
+            s.preview != null -> Captioned(s.preview, s.caption, Modifier.fillMaxSize().padding(10.dp))
             else -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
         }
         if (s.animated && done == null && v.error == null && v.failed[s.motionStop] == null) {

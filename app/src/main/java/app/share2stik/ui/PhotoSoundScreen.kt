@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -69,6 +70,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import app.share2stik.Prefs
 import app.share2stik.core.Core
+import app.share2stik.media.BackgroundRemover
 import app.share2stik.media.Crop
 import app.share2stik.media.VoiceRecorder
 import kotlinx.coroutines.delay
@@ -116,15 +118,19 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
     val batchN = if (grid) post!!.selected.size else 1
     val ready = if (grid) {
         batchN > 0 && post!!.slides.none { it.file == null && it.index in post.selected } && (!post.withSound || s.sound is PhotoSound.Ready)
-    } else (s.sound is PhotoSound.Ready || s.silent) && s.photo != null
+    } else (s.sound is PhotoSound.Ready || s.silent) && s.photo != null && !s.cutting
+    // Texts go on one sticker, so there are none in a batch.
+    var textTab by rememberSaveable(s.jobDir.path) { mutableStateOf(false) }
+    var textChosen by rememberSaveable(s.jobDir.path) { mutableStateOf<Int?>(null) }
+    val texting = textTab && post?.carousel != true && s.photo != null
     val chosenName = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.pack?.name
 
     MakeLayout(
         modifier = modifier,
-        ratio = s.size?.let { it.width.toFloat() / it.height } ?: 1f,
-        shapes = if (grid) null else Shapes(s.crop.aspect, s.photo != null) { pvm.setCrop(Crop(it)) },
+        ratio = if (texting) 1f else s.size?.let { it.width.toFloat() / it.height } ?: 1f, keep = texting,
+        shapes = if (grid || texting) null else Shapes(s.crop.aspect, s.photo != null) { pvm.setCrop(Crop(it)) },
         stage = if (grid) null else {
-            { PhotoStage(s, pvm) }
+            { if (texting) TextStage(s.preview, s.caption, textChosen, !s.saving, { textChosen = it }, pvm::setCaption) else PhotoStage(s, pvm) }
         },
         bar = {
             if (editing) {
@@ -137,6 +143,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                         ready || s.saving || s.photoError != null -> null
                         grid -> if (batchN == 0) "Tick at least one slide." else if (post!!.withSound) "Pick the sound first." else "Waiting for the pictures…"
                         s.photo == null -> "Waiting for the photo…"
+                        s.cutting -> "Cutting out the subject…"
                         s.sound is PhotoSound.Recording -> "Stop the recording first."
                         else -> "Waiting for the sound. Cancel it to go without."
                     },
@@ -160,22 +167,28 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 BatchSound(s, post, pvm, vm)
                 TileRow { OutlineTile(s, pvm, Modifier.weight(1f)) }
             } else {
+                StageSwitch(texting, s.photo != null && !s.saving) { textTab = it }
+                if (texting) {
+                    TextPanel(s.caption, textChosen, !s.saving, { textChosen = it }, pvm::setCaption)
+                    return@MakeLayout
+                }
                 post?.let { PostNote(s, it) }
                 SoundPanel(s, pvm, vm)
                 // The sticker as it will look, then its border and a way to swap the photo.
                 Column(verticalArrangement = Arrangement.spacedBy(Magpie.Gap)) {
                     StickerPreview(s)
                     TileRow {
-                        OutlineTile(s, pvm, Modifier.weight(1f))
-                        ActionTile(
-                            Icons.Outlined.PhotoLibrary, "Change photo",
-                            { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            Modifier.weight(1f), enabled = !s.saving,
-                        )
+                        ToggleTile(Icons.Outlined.ContentCut, "Remove background", "Cuts out the subject", s.removeBg, !s.saving, pvm::setRemoveBg, Modifier.weight(1f))
+                        // A cut-out always has its own outline.
+                        if (!s.removeBg) OutlineTile(s, pvm, Modifier.weight(1f))
                     }
+                    if (s.removeBg) CutNote(s)
+                    SideButton(
+                        "Change photo", { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        Modifier.fillMaxWidth(), enabled = !s.saving, icon = Icons.Outlined.PhotoLibrary,
+                    )
                 }
             }
-            if (!grid) CaptionPick(s.caption, !s.saving, pvm::setCaption)
             if (edit != null) EditNote(edit, animated = false) else EmojiPick(emojis, !s.saving) { emojis = it }
             // A batch of 3 or more needs no Quick add: the pack gets enough stickers on its own.
             val copies = 3 - haveInPack - batchN.coerceAtLeast(1)
@@ -218,14 +231,25 @@ private fun StickerPreview(s: PhotoState) {
             contentAlignment = Alignment.Center,
         ) {
             val p = s.preview
-            if (p != null) Image(remember(p) { p.asImageBitmap() }, "Sticker preview", Modifier.fillMaxSize().padding(4.dp))
-            else if (s.photo != null) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (p != null) Captioned(p, s.caption, Modifier.fillMaxSize().padding(4.dp))
+            if (s.photo != null && (p == null || s.cutting)) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(if (silent) "Still sticker, no sound" else "Still sticker with sound", style = MaterialTheme.typography.titleSmall)
             Quiet(if (silent) "It goes out as a normal sticker. Add a sound if you want one." else "Goes into a still pack. Tap it to hear the sound.")
         }
+    }
+}
+
+@Composable
+private fun CutNote(s: PhotoState) {
+    val model by BackgroundRemover.state.collectAsStateWithLifecycle()
+    when {
+        model is BackgroundRemover.ModelState.Downloading -> Quiet("Downloading the cut-out model (Google Play services)…")
+        s.cutting -> Quiet("Cutting out the subject…")
+        s.cutNote != null -> Quiet(s.cutNote + ". The background is kept.", error = true)
+        else -> Quiet("Subject cut out on the phone.")
     }
 }
 

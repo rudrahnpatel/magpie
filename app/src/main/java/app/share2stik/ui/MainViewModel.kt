@@ -88,7 +88,7 @@ sealed interface Editor {
         val range: Core.Range,
         /** Time of the frame used for the still sticker (inside the clip). */
         val frameTime: Double,
-        /** Still preview (512, cropped, letterboxed). */
+        /** Still preview (512, cropped, letterboxed), without [caption]. */
         val preview: Bitmap?,
         val video: VideoSize?,
         val crop: Crop = Crop(),
@@ -634,10 +634,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         previewJob = viewModelScope.launch {
             delay(120) // debounce while dragging
             val s = _editor.value as? Editor.Ready ?: return@launch
-            // Cutting out is step 2's work: until then the picture as it is.
-            val (bmp, note) = stillImage(if (s.finishing) s else s.copy(removeBg = false), t, _log.value)
+            // Cutting out is step 2's work: until then the picture as it is. The words are drawn by the screen.
+            val (bmp, note) = stillImage(s.copy(caption = Caption(), removeBg = s.removeBg && s.finishing), t, _log.value)
             _editor.update { cur ->
-                if (cur is Editor.Ready && cur.frameTime == t && cur.finishing == s.finishing && cur.removeBg == s.removeBg && cur.crop == s.crop && cur.outline == s.outline && cur.caption == s.caption) cur.copy(preview = bmp, cutoutNote = note) else cur
+                if (cur is Editor.Ready && cur.frameTime == t && cur.finishing == s.finishing && cur.removeBg == s.removeBg && cur.crop == s.crop && cur.outline == s.outline) cur.copy(preview = bmp, cutoutNote = note) else cur
             }
         }
     }
@@ -654,9 +654,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _editor.value as? Editor.Ready ?: return
         if (c == s.caption || s.saving) return
         _editor.value = s.copy(caption = c)
-        if (c.clean() == s.caption.clean()) return
-        updatePreview(s.frameTime)
-        scheduleAnim()
     }
 
     fun setRemoveBg(on: Boolean) {

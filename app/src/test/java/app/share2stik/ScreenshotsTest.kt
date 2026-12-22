@@ -30,6 +30,7 @@ import app.share2stik.media.Crop
 import app.share2stik.media.MaskCache
 import app.share2stik.media.SourceMedia
 import app.share2stik.media.StickerImage
+import app.share2stik.media.TextLayer
 import app.share2stik.media.VideoSize
 import app.share2stik.ui.Editor
 import app.share2stik.ui.Filmstrip
@@ -136,7 +137,7 @@ class ScreenshotsTest {
         edit(r)
         flow<Filmstrip>(vm, "_filmstrip").value = Filmstrip(r.media.video.path, 0.0, 30.0, List(8) { FakeArt.scene(180, 320, it).asImageBitmap() })
         shot("cut")
-        if (scroll(3000f)) shot("cut-end")
+        if (click("Text")) { shot("cut-text"); if (click("Add text")) shot("cut-text-new"); click("Crop") }
         val fin = r.copy(finishing = true)
         edit(fin)
         shot("editor")
@@ -181,9 +182,13 @@ class ScreenshotsTest {
         val s = PhotoState(File(app.cacheDir, "p"), ph, preview = StickerImage.compose(ph, Crop(), VideoSize(900, 1200), false), outline = false)
         flow<PhotoState?>(pvm, "_state").value = s
         shot("photo")
-        val words = Caption("Me after one", "sticker app")
-        flow<PhotoState?>(pvm, "_state").value = s.copy(caption = words, preview = StickerImage.compose(ph, Crop(Aspect.STANDARD), VideoSize(900, 1200), false, caption = words))
-        if (scroll(700f)) shot("photo-text")
+        if (scroll(700f)) shot("photo-look")
+        scroll(-3000f)
+        val wide = StickerImage.compose(ph, Crop(Aspect.WIDE), VideoSize(900, 1200), false)
+        flow<PhotoState?>(pvm, "_state").value = s.copy(crop = Crop(Aspect.WIDE), preview = wide, caption = Caption(listOf(TextLayer("Me after one", y = 0.12f), TextLayer("sticker app", 0.3f, 0.6f, 44f))))
+        if (click("Text")) { shot("photo-text"); click("Crop") }
+        flow<PhotoState?>(pvm, "_state").value = s.copy(preview = FakeArt.sticker(2), removeBg = true)
+        if (scroll(500f)) shot("photo-cutout")
         scroll(-3000f)
         val sound = PhotoSound.Ready(File(app.cacheDir, "s.m4a"), "Monsoon frogs, one hour", null, 42.0, peaks(840), Core.Range(6.0, 11.0))
         flow<PhotoState?>(pvm, "_state").value = s.copy(sound = sound)
