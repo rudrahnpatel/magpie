@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
                     packFile is PackFileViewModel.State.Preview -> PackFileScreen(packFiles, packFile as PackFileViewModel.State.Preview)
                     settings -> SettingsScreen(vm, onBack = { settings = false })
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
-                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto)
+                    editor is Editor.Closed -> LibraryScreen(vm, onSettings = { settings = true }, onPhoto = ::openPhoto, onEditPhoto = { photoVm.openEdit(it) })
                     section != null -> SectionPickerScreen(section!!, log, onClose = { vm.cancel() })
                     else -> EditorScreen(vm, editor, onSettings = { settings = true })
                 }

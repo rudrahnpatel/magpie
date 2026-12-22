@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.share2stik.Prefs
 import app.share2stik.media.BackgroundRemover
 import app.share2stik.media.BackgroundRemover.ModelState
 import app.share2stik.media.CutModel
@@ -72,5 +73,11 @@ fun RemoveBgRow(s: Editor.Ready, vm: MainViewModel) {
                 }
             }
         }
+        // An edit replaces one sticker, so there's nothing to save twice.
+        if (s.removeBg && s.edit == null) {
+            val both by Prefs.saveBoth.collectAsStateWithLifecycle()
+            CardSwitch("Save both", "Two stickers: the cut-out and the normal one.", both, !s.saving, Prefs::setSaveBoth)
+        }
+        if (!s.removeBg) OutlineSwitch(s.outline, !s.saving, vm::setOutline)
     }
 }

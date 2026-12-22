@@ -20,13 +20,14 @@ import kotlin.math.roundToInt
  * 720p. Photo: the imported picture(s) and that stretch of the sound.
  */
 object EditSource {
-    const val PAD_S = 3.0
+    /** Kept before and after the clip, so its range can still move when it is edited. */
+    const val PAD_S = 5.0
+    /** The longest source: a 10 s clip and its padding. */
+    const val MAX_S = 20.0
     const val VIDEO = "media.mp4"
     const val SOUND = "sound.m4a"
     private const val MAX_SHORT_SIDE = 720
-    /** A stream copy may start this much before the padding (it has to start on a keyframe). */
-    private const val MAX_LEAD_S = 6.0
-    private const val MAX_COPY_KBPS = 6000
+    private const val MAX_COPY_KBPS = 3500
 
     /** [offset]: where the stored file starts, in seconds of the file it was made from. */
     data class Staged(val dir: File, val offset: Double)
@@ -61,14 +62,17 @@ object EditSource {
         )
     }
 
-    /** Why the streams can't just be copied from [startS] on, or null when they can. */
-    fun copyProblem(p: Probe?, size: VideoSize, startS: Double): String? = when {
+    /**
+     * Why the streams can't just be copied for the stretch [w], or null when they can. A copy
+     * starts at the keyframe before [w], which must not make the source longer than [MAX_S].
+     */
+    fun copyProblem(p: Probe?, size: VideoSize, w: Core.Range): String? = when {
         p == null -> "unreadable"
         !p.mp4 || p.codec !in setOf("h264", "hevc", "vp9") -> "${p.codec} in another container"
         abs(p.startS) > 0.002 -> "starts at ${p.startS}"
         min(size.width, size.height) > MAX_SHORT_SIDE -> "over 720p"
         p.kbps == null || p.kbps > MAX_COPY_KBPS -> "${p.kbps} kb/s"
-        p.keyS > startS + 0.002 || startS - p.keyS > MAX_LEAD_S -> "keyframe at ${p.keyS}"
+        p.keyS > w.start + 0.002 || w.end - p.keyS > MAX_S -> "keyframe at ${p.keyS}"
         else -> null
     }
 
@@ -105,7 +109,7 @@ object EditSource {
         if (size != null) {
             val problem = try {
                 val p = parseProbe(Tools.ffmpeg(ctx, probeArgs(video, w.start), log))
-                copyProblem(p, size, w.start) ?: run {
+                copyProblem(p, size, w) ?: run {
                     Tools.ffmpeg(ctx, copyArgs(video, w, out), log)
                     val q = parseProbe(Tools.ffmpeg(ctx, probeArgs(out, null), log))
                     if (q != null && q.packet == p!!.packet && abs(q.startS) < 0.002) {

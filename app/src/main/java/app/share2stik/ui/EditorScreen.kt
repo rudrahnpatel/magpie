@@ -122,8 +122,8 @@ fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
 
     val title = when (editor) {
         // A section shows where it sits first ("12:03–12:13 of 24:51 · Title"): long titles get cut at the end.
-        is Editor.Ready -> (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
-        is Editor.Saved -> "Sticker saved"
+        is Editor.Ready -> editor.auto?.title ?: if (editor.edit != null) "Edit · " + (editor.media.title ?: "sticker") else (editor.media.section?.let { it.label() + " · " } ?: "") + (editor.media.title ?: "New sticker")
+        is Editor.Saved -> if (editor.edited) "Sticker updated" else if (editor.count > 1) "${editor.count} stickers saved" else "Sticker saved"
         else -> "New sticker"
     }
     Scaffold(
@@ -140,7 +140,7 @@ fun EditorScreen(vm: MainViewModel, editor: Editor, onSettings: () -> Unit) {
             when (editor) {
                 is Editor.Preparing -> Preparing(editor, vm)
                 is Editor.Failed -> Failed(editor, vm, onSettings)
-                is Editor.Ready -> ReadyEditor(editor, vm)
+                is Editor.Ready -> if (editor.auto != null) AutoProgress(editor, editor.auto, vm) else ReadyEditor(editor, vm)
                 is Editor.Saved -> SavedView(editor, vm)
                 Editor.Closed -> {}
             }
@@ -198,6 +198,22 @@ private fun Preparing(s: Editor.Preparing, vm: MainViewModel) {
     }
 }
 
+/** One-tap background change: what it's doing, instead of the editor. */
+@Composable
+private fun AutoProgress(s: Editor.Ready, auto: Auto, vm: MainViewModel) {
+    val cut = s.cutProgress
+    Preparing(
+        Editor.Preparing(
+            stage = s.savingStage ?: "Making the sticker…",
+            progress = cut?.let { if (it.total > 0) it.done.toFloat() / it.total else null },
+            canCancel = s.savingStage != "Saving…",
+            detail = cut?.let { "Frame ${it.done} of ${it.total}" },
+            since = auto.since,
+        ),
+        vm,
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Failed(s: Editor.Failed, vm: MainViewModel, onSettings: () -> Unit) {
@@ -207,7 +223,7 @@ private fun Failed(s: Editor.Failed, vm: MainViewModel, onSettings: () -> Unit) 
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = if (debug) Arrangement.Top else Arrangement.Center,
     ) {
-        Text("Couldn't get the video", style = MaterialTheme.typography.titleMedium)
+        Text(s.title, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(s.message, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(20.dp))
@@ -279,7 +295,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     var chosenOnce by rememberSaveable(s.animated) { mutableStateOf(false) }
     LaunchedEffect(kindPacks, s.animated) {
         if (!chosenOnce || kindPacks.none { it.pack.identifier == packChoice }) {
-            packChoice = kindPacks.lastOrNull { it.status.count < 30 }?.pack?.identifier
+            packChoice = kindPacks.lastOrNull { it.status.free > 0 }?.pack?.identifier
             chosenOnce = true
         }
     }
@@ -287,12 +303,28 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
     val chosen = kindPacks.firstOrNull { it.pack.identifier == packChoice }
     val haveInPack = chosen?.status?.count ?: 0
     var quickAdd by rememberSaveable { mutableStateOf(true) }
-    val quickAddApplies = haveInPack < 2
+    // An edit goes back where it was, unless its kind changed: a pack is all-animated or all-still.
+    val edit = s.edit
+    val moving = edit != null && edit.animated != s.animated
+    val inPlace = edit != null && !moving
+    val wantBoth by Prefs.saveBoth.collectAsStateWithLifecycle()
+    val both = wantBoth && s.removeBg && edit == null
+    val adding = if (both) 2 else 1
+    val fillers = fillersNeeded(haveInPack, adding)
+    val quickAddApplies = !inPlace && fillers > 0
+    val fits = inPlace || chosen == null || chosen.status.free >= adding
+    // A stored piece shows the times of the video it came from.
+    val origin = if (edit != null) s.origin else 0.0
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        s.editNote?.let {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large) {
+                Text(it, Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+        }
         // Video, large, with the crop box on top.
         Box(
             Modifier.fillMaxWidth().height(300.dp).clip(MaterialTheme.shapes.medium)
@@ -346,7 +378,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(secs(s.range.length), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                 Text(
-                    "${clock(s.range.start)} – ${clock(s.range.end)} · max ${limits.maxClipS.toInt()} s",
+                    "${clock(origin + s.range.start)} – ${clock(origin + s.range.end)} · max ${limits.maxClipS.toInt()} s",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -436,7 +468,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                                 )
                             }
                         } else {
-                            Text("Frame at ${clock(s.frameTime)}", style = MaterialTheme.typography.titleSmall)
+                            Text("Frame at ${clock(origin + s.frameTime)}", style = MaterialTheme.typography.titleSmall)
                             if (s.range.length > 0.05) {
                                 Slider(
                                     value = s.frameTime.toFloat(),
@@ -451,16 +483,25 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         }
 
         // Pack
-        PackPicker(kindPacks, s.animated, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
+        if (edit != null) EditNote(edit, s.animated)
+        if (!inPlace) {
+            PackPicker(kindPacks, s.animated, adding, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
+            if (!fits) {
+                Text(
+                    "This pack has room for ${chosen?.status?.free ?: 0} more; ${if (both) "both versions need 2 places" else "pick another"}.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
         if (quickAddApplies) {
             Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Quick add", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "WhatsApp needs 3 stickers per pack. Fill the gap with ${2 - haveInPack} " +
-                                (if (s.animated) "copies of this clip" else "copies using nearby frames") +
-                                ", so you can add it now. New stickers replace them later.",
+                            "WhatsApp needs 3 stickers per pack. Fill the gap with $fillers " +
+                                (if (fillers == 1) "copy" else "copies") + (if (s.animated) " of this clip" else " using nearby frames") +
+                                ", so you can add it now. New stickers replace fillers later.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -472,8 +513,8 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
         }
 
         Button(
-            onClick = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies) },
-            enabled = !s.saving,
+            onClick = { playing = false; vm.save(packChoice, newName, quickAdd && quickAddApplies, both) },
+            enabled = !s.saving && fits && !(moving && edit.mustStay),
             modifier = Modifier.fillMaxWidth().height(52.dp),
         ) {
             if (s.saving) {
@@ -481,7 +522,7 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
                 Spacer(Modifier.width(10.dp))
                 Text(s.savingStage ?: "Making sticker…")
             } else {
-                Text(if (s.animated) "Make animated sticker" else "Make sticker")
+                Text(if (edit != null) "Save changes" else if (both) "Make 2 stickers" else if (s.animated) "Make animated sticker" else "Make sticker")
             }
         }
         DebugPanelIfOn(vm)
@@ -515,6 +556,8 @@ fun AnimatedWebp(file: File, modifier: Modifier = Modifier) {
 private fun PackPicker(
     packs: List<Core.PackEntry>,
     animated: Boolean,
+    /** How many places the pack must have. */
+    need: Int,
     choice: String?,
     onChoose: (String?) -> Unit,
     newName: String,
@@ -537,7 +580,7 @@ private fun PackPicker(
             )
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.exposedDropdownSize()) {
                 packs.forEach { e ->
-                    val full = e.status.count >= 30 && e.status.variants == 0
+                    val full = e.status.free < need
                     DropdownMenuItem(
                         text = { Text("${e.pack.name} (${e.status.count})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         enabled = !full,
@@ -558,6 +601,25 @@ private fun PackPicker(
             )
         }
     }
+}
+
+/** Where an edited sticker goes when it's saved. */
+@Composable
+internal fun EditNote(edit: EditTarget, animated: Boolean) {
+    val moving = edit.animated != animated
+    val was = if (edit.animated) "animated" else "still"
+    Text(
+        when {
+            !moving -> "Replaces the sticker in “${edit.packName}”." +
+                when (edit.fillers) { 0 -> ""; 1 -> " Its filler is remade too."; else -> " Its ${edit.fillers} fillers are remade too." }
+            edit.mustStay -> "“${edit.packName}” holds only $was stickers and is in WhatsApp, where it needs at least 3. " +
+                "Add another sticker to it before changing this one's kind."
+            else -> "“${edit.packName}” holds only $was stickers. Pick ${if (animated) "an animated" else "a still"} pack: " +
+                "the sticker moves there" + if (edit.fillers > 0) " and its fillers are deleted." else "."
+        },
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (moving && edit.mustStay) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -593,11 +655,11 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
                 Spacer(Modifier.width(14.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text("Saved to ${pack.name}", style = MaterialTheme.typography.titleMedium)
+                Text(if (s.edited) "Updated in ${pack.name}" else "Saved to ${pack.name}", style = MaterialTheme.typography.titleMedium)
                 Text(
                     buildString {
                         append("${status.count} sound${if (status.count == 1) "" else "s"} in the pack")
-                        if (s.result.variantsAdded > 0) append(" (${s.result.variantsAdded} filler)")
+                        if (s.result.variantsAdded > 0) append(if (s.edited) " · ${s.result.variantsAdded} filler remade" else " (${s.result.variantsAdded} filler)")
                         if (s.result.variantsRemoved > 0) append(" · replaced a filler")
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -611,6 +673,10 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
             }
         }
 
+        s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (s.edited && pack.addedToWhatsApp) {
+            Text("WhatsApp still shows the old sticker until you update the pack there.", style = MaterialTheme.typography.bodyMedium)
+        }
         Button(
             onClick = { add(pack.identifier, pack.name) },
             enabled = status.ready,
@@ -626,6 +692,11 @@ private fun SavedView(s: Editor.Saved, vm: MainViewModel) {
             else -> Text(FAVOURITE_HINT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
+        s.alsoChanged?.let { (id, name) ->
+            FilledTonalButton(onClick = { add(id, name) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Update “$name” in WhatsApp", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
         OutlinedButton(
             onClick = { s.soundFile?.let { WhatsApp.shareAudio(ctx, it, s.title) } },
             enabled = s.soundFile?.exists() == true,

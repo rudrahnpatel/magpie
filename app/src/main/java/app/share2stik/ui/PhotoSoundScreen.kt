@@ -103,7 +103,7 @@ fun PhotoSoundScreen(pvm: PhotoSoundViewModel, vm: MainViewModel, s: PhotoState)
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onClick = { pvm.close() }, enabled = !s.saving) { Icon(Icons.Outlined.Close, "Close") } },
-                title = { Text("Photo + sound", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(if (s.edit != null) "Edit sticker" else "Photo + sound", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -121,14 +121,14 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
     var chosenOnce by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(stillPacks) {
         if (!chosenOnce || stillPacks.none { it.pack.identifier == packChoice }) {
-            packChoice = stillPacks.lastOrNull { it.status.count < 30 }?.pack?.identifier
+            packChoice = stillPacks.lastOrNull { it.status.free > 0 }?.pack?.identifier
             chosenOnce = true
         }
     }
     var newName by rememberSaveable { mutableStateOf("") }
     val haveInPack = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.status?.count ?: 0
     var quickAdd by rememberSaveable { mutableStateOf(true) }
-    val quickAddApplies = haveInPack < 2
+    val quickAddApplies = s.edit == null && haveInPack < 2
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) pvm.open(uri) }
 
     Column(
@@ -146,6 +146,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
             }
             grid -> {
                 BatchGrid(s, post!!, pvm)
+                OutlineSwitch(s.outline, !s.saving, pvm::setOutline)
                 BatchSound(s, post, pvm, vm)
             }
             else -> {
@@ -164,9 +165,10 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Still sticker with sound", style = MaterialTheme.typography.titleSmall)
+                    Text(if (s.soundOptional && s.sound is PhotoSound.None) "Still sticker, no sound" else "Still sticker with sound", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Goes into a still pack. The picture stays still, the sound plays when it's tapped.",
+                        if (s.soundOptional && s.sound is PhotoSound.None) "Add a sound below if you want one."
+                        else "Goes into a still pack. The picture stays still, the sound plays when it's tapped.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -178,14 +180,16 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 }
             }
 
+            OutlineSwitch(s.outline, !s.saving, pvm::setOutline)
             SoundPanel(s, pvm, vm)
-
             }
         }
 
         if (!editing) {
         // Pack
-        StillPackPicker(stillPacks, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
+        val edit = s.edit
+        if (edit != null) EditNote(edit, animated = false)
+        else StillPackPicker(stillPacks, packChoice, onChoose = { packChoice = it }, newName = newName, onNewName = { newName = it })
         val batchN = if (grid) post!!.selected.size else 1
         // A batch of 3 or more needs no Quick add: the pack gets enough stickers on its own.
         if (quickAddApplies && batchN < 3) {
@@ -208,7 +212,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
 
         val ready = if (grid) {
             batchN > 0 && post!!.slides.none { it.file == null && it.index in post.selected } && (!post.withSound || s.sound is PhotoSound.Ready)
-        } else s.sound is PhotoSound.Ready && s.photo != null
+        } else (s.sound is PhotoSound.Ready || s.soundOptional && s.sound is PhotoSound.None) && s.photo != null
         val chosenName = stillPacks.firstOrNull { it.pack.identifier == packChoice }?.pack?.name
         Button(
             onClick = {
@@ -222,7 +226,7 @@ private fun PhotoSoundBody(pvm: PhotoSoundViewModel, vm: MainViewModel, s: Photo
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                 Spacer(Modifier.width(10.dp))
                 Text(s.savingStage ?: "Making sticker…")
-            } else Text(if (grid) "Make $batchN sticker${if (batchN == 1) "" else "s"}" else "Make sticker")
+            } else Text(if (edit != null) "Save changes" else if (grid) "Make $batchN sticker${if (batchN == 1) "" else "s"}" else "Make sticker")
         }
         if (!ready && !s.saving && s.photoError == null) {
             Text(
@@ -474,7 +478,7 @@ private fun ClipEditor(snd: PhotoSound.Ready, pvm: PhotoSoundViewModel, saving: 
         Column(horizontalAlignment = Alignment.End) {
             Text(secs(snd.range.length), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text(
-                "${clock(snd.range.start)} – ${clock(snd.range.end)} · max ${Core.limits.maxClipS.toInt()} s",
+                "${clock(snd.origin + snd.range.start)} – ${clock(snd.origin + snd.range.end)} · max ${Core.limits.maxClipS.toInt()} s",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -506,7 +510,7 @@ private fun StillPackPicker(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             packs.forEach { e ->
-                val full = e.status.count >= 30 && e.status.variants == 0
+                val full = e.status.free < 1
                 FilterChip(
                     selected = e.pack.identifier == choice,
                     onClick = { onChoose(e.pack.identifier) },

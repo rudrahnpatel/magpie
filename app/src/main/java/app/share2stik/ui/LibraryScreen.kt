@@ -5,11 +5,9 @@ import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,7 +74,7 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.net.Uri) -> Unit = {}) {
+fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.net.Uri) -> Unit = {}, onEditPhoto: (EditTarget) -> Unit = {}) {
     val packs by vm.packs.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
@@ -145,6 +143,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
                     PackCard(
                         entry, vm, player,
                         onAdd = { addToWhatsApp(entry.pack.identifier, entry.pack.name) },
+                        onEditPhoto = onEditPhoto,
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -169,13 +168,11 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onPhoto: (android.n
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlayer, onAdd: () -> Unit, modifier: Modifier) {
+private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlayer, onAdd: () -> Unit, onEditPhoto: (EditTarget) -> Unit, modifier: Modifier) {
     val p = entry.pack
     val st = entry.status
     var confirmDeletePack by remember { mutableStateOf(false) }
-    var deleteSticker by remember { mutableStateOf<Core.Sticker?>(null) }
     var rename by remember { mutableStateOf(false) }
 
     Card(
@@ -204,27 +201,7 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
             }
             if (p.stickers.isNotEmpty()) {
                 Spacer(Modifier.size(12.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    p.stickers.forEach { s ->
-                        StickerThumb(
-                            file = vm.imageFile(p.identifier, s.imageFile),
-                            version = p.imageDataVersion,
-                            variant = s.variantOf != null,
-                            playing = player.playingId == s.id,
-                            modifier = Modifier.combinedClickable(
-                                onClick = { s.soundFile?.let { f -> vm.soundFile(p.identifier, f)?.let { player.toggle(s.id, it) } } },
-                                onLongClick = { deleteSticker = s },
-                                onLongClickLabel = "Delete sticker",
-                            ),
-                        )
-                    }
-                }
-                Text(
-                    "Tap to play · long-press to delete",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                StickerGrid(entry, vm, player, onEditPhoto)
             }
             Spacer(Modifier.size(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -257,15 +234,6 @@ private fun PackCard(entry: Core.PackEntry, vm: MainViewModel, player: SoundPlay
             text = { Text("Its ${st.count} stickers are deleted here. If the pack is in WhatsApp, remove it there too.") },
             confirmButton = { TextButton(onClick = { confirmDeletePack = false; vm.deletePack(p.identifier) }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDeletePack = false }) { Text("Cancel") } },
-        )
-    }
-    deleteSticker?.let { s ->
-        AlertDialog(
-            onDismissRequest = { deleteSticker = null },
-            title = { Text("Delete this sticker?") },
-            text = { Text(s.title ?: "Sound sticker") },
-            confirmButton = { TextButton(onClick = { deleteSticker = null; vm.deleteSticker(p.identifier, s.id) }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { deleteSticker = null }) { Text("Cancel") } },
         )
     }
     if (rename) {
@@ -316,7 +284,7 @@ fun StickerThumb(file: File, version: Long, variant: Boolean, playing: Boolean, 
             Text(
                 "filler",
                 style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                     .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
                     .padding(horizontal = 4.dp),
             )

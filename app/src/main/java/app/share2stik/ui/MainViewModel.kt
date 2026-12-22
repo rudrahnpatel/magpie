@@ -76,6 +76,7 @@ sealed interface Editor {
         val networkHint: Boolean = false,
         /** yt-dlp/ffmpeg stderr tail, shown in debug mode. */
         val raw: String? = null,
+        val title: String = "Couldn't get the video",
     ) : Editor
 
     data class Ready(
@@ -106,6 +107,16 @@ sealed interface Editor {
         val cutProgress: MaskCache.Progress? = null,
         /** Set when this session changes a stored sticker instead of making a new one. */
         val edit: EditTarget? = null,
+        /** Set for a one-tap Restore / Remove background: a progress screen instead of the editor. */
+        val auto: Auto? = null,
+        /** White border around a normal sticker; a cut-out always has its own outline. */
+        val outline: Boolean = false,
+        /** Where [media] starts in the original video. */
+        val origin: Double = 0.0,
+        /** The clip whose sound is the edited sticker's: that sound is used as it is, not encoded again. */
+        val madeRange: Core.Range? = null,
+        /** How reopening a sticker without its project went. */
+        val editNote: String? = null,
     ) : Editor
 
     /**
@@ -140,6 +151,8 @@ sealed interface Editor {
         val edited: Boolean = false,
         /** Another pack in WhatsApp that changed too (the sticker moved out of it): id to name. */
         val alsoChanged: Pair<String, String>? = null,
+        /** Real stickers saved together (both versions). */
+        val count: Int = 1,
         /** Something worth keeping on screen, e.g. which of two versions failed. */
         val note: String? = null,
     ) : Editor
@@ -250,9 +263,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun target(entry: Core.PackEntry, s: Core.Sticker, again: Boolean = false): EditTarget =
+        EditTarget.of(entry, s, s.soundFile?.let { soundFile(entry.pack.identifier, it) }, again)
+
+    /** One tap: [t] again with only its background put back or taken out. */
+    fun flipBackground(t: EditTarget, removeBg: Boolean, keepBoth: Boolean) =
+        openEdit(t, Auto(removeBg, keepBoth, android.os.SystemClock.elapsedRealtime()))
+
     /** Reopens [t] from its stored source: a copy, so nothing here can touch the stored one. */
-    fun openEdit(t: EditTarget) {
-        start("edit ${t.stickerId}", t) { jobDir, log ->
+    fun openEdit(t: EditTarget, auto: Auto? = null) {
+        start("edit ${t.stickerId}", t, auto) { jobDir, log ->
             _editor.value = Editor.Preparing("Opening the sticker…", null, false)
             log.step("copy") {
                 withContext(Dispatchers.IO) {
@@ -265,7 +285,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** A sticker without a stored source: gets its video again and opens the editor at the defaults. */
+    /** A sticker without a stored source, from a video the user picked: like [downloadAgain]. */
+    fun openAgain(t: EditTarget, uri: Uri) {
+        start("edit ${t.stickerId}", t) { jobDir, log ->
+            _editor.value = Editor.Preparing("Copying video…", null, false)
+            log.step("copy") { LocalImport.copy(ctx, uri, jobDir) }.copy(title = t.title, sourceUrl = t.sourceUrl)
+        }
+    }
+
+    /** A sticker without a stored source: gets its video again and looks its clip up by the sound. */
     fun downloadAgain(t: EditTarget) {
         val link = t.sourceUrl?.let { runCatching { Core.extractLink(it) }.getOrNull() }
         if (link == null) {
@@ -312,12 +340,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun start(what: String, edit: EditTarget? = null, fetch: suspend (File, JobLog) -> SourceMedia) {
+    /** Where the old sticker's sound is in [video]; null when it can't be compared. */
+    private suspend fun findClip(video: File, sound: File, dir: File, log: JobLog): Core.SoundMatch? {
+        val full = File(dir, "match_full.pcm")
+        val clip = File(dir, "match_clip.pcm")
+        return try {
+            Audio.extractTimedPcm(ctx, video, full, log)
+            Audio.extractTimedPcm(ctx, sound, clip, log)
+            withContext(Dispatchers.IO) { Core.matchSound(full.absolutePath, clip.absolutePath, Audio.PCM_RATE) }
+                .also { log.add("match", "$it") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log.add("match!", "couldn't compare the sound: ${e.message}")
+            null
+        } finally {
+            full.delete()
+            clip.delete()
+        }
+    }
+
+    private fun start(what: String, edit: EditTarget? = null, auto: Auto? = null, fetch: suspend (File, JobLog) -> SourceMedia) {
         cancelJob()
         jobSeq++
         val jobDir = File(Paths.jobsDir(ctx), "job_" + System.currentTimeMillis())
         currentJobDir = jobDir
-        val retry = { start(what, edit, fetch) }
+        val retry = { start(what, edit, auto, fetch) }
         val log = JobLog(what)
         _log.value = log
         log.add("job", "new job: $what")
@@ -340,7 +388,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // A section opens on the part the user marked; anything else on the loudest 5 s.
                 // A stored sticker opens as it was made.
                 val set = edit?.settings
-                val range = set?.let { Core.adjustClip(it.start, it.end, duration, Core.Handle.START) } ?: media.section?.let { sec ->
+                var match: Core.SoundMatch? = null
+                if (edit != null && set == null && edit.sound != null) {
+                    _editor.value = Editor.Preparing("Looking for the old clip…", null, true)
+                    match = log.step("find clip") { findClip(media.video, edit.sound, jobDir, log) }
+                }
+                // The clip the sticker's own sound came from, when it's known.
+                val made = when {
+                    set != null -> Core.adjustClip(set.start, set.end, duration, Core.Handle.START)
+                    match?.confident == true -> Core.adjustClip(match.startS, match.startS + edit!!.durationS, duration, Core.Handle.START)
+                    else -> null
+                }
+                val range = made ?: media.section?.let { sec ->
                     val off = sec.start - sec.dlStart
                     Core.adjustClip(off, off + (sec.end - sec.start), duration, Core.Handle.START)
                 } ?: Core.defaultClip(duration, wf.peaks)
@@ -350,11 +409,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val ready = Editor.Ready(
                     media, duration, wf.peaks, range, range.start, null, size,
                     animated = size != null, motionStop = Prefs.motionStop.value, autoMotion = Prefs.motionStop.value == 0, edit = edit,
+                    auto = auto, outline = Prefs.outline.value, origin = set?.origin ?: media.section?.dlStart ?: 0.0, madeRange = made,
                 )
-                _editor.value = if (set == null) ready.copy(animated = ready.animated && edit?.animated != false) else ready.copy(
-                    frameTime = set.frame.coerceIn(range.start, range.end), crop = set.crop, animated = set.animated && size != null,
-                    motionStop = set.motionStop, autoMotion = false, removeBg = set.removeBg, cutModel = set.cutModel,
-                )
+                _editor.value = when {
+                    edit == null -> ready
+                    set != null -> ready.copy(
+                        frameTime = set.frame.coerceIn(range.start, range.end), crop = set.crop, animated = set.animated && size != null,
+                        motionStop = set.motionStop, autoMotion = false, removeBg = auto?.removeBg ?: set.removeBg, cutModel = set.cutModel,
+                        // A cut-out never had the border: if its background comes back, the usual choice counts.
+                        outline = if (set.removeBg) ready.outline else set.outline,
+                    )
+                    // Without a project: what the sticker's own record and sound still tell.
+                    else -> ready.copy(
+                        animated = ready.animated && edit.animated,
+                        crop = edit.old.crop ?: Crop(),
+                        frameTime = edit.old.frame?.takeIf { made != null && media.section == null && it in range.start..range.end } ?: range.start,
+                        motionStop = edit.old.fps?.let { EditSettings(fps = it).motionStop } ?: ready.motionStop,
+                        autoMotion = ready.autoMotion && edit.old.fps == null,
+                        outline = if (edit.cutout) ready.outline else true, // every normal sticker had it then
+                        editNote = oldClipNote(made != null, (match?.score ?: 0.0) >= 0.5, edit.old.crop != null),
+                    )
+                }
                 if (size != null) {
                     // Fast working copy for sticker encodes, built in the background from the selection outwards.
                     proxy = Proxy(ctx, media.video, File(jobDir, "proxy"), size, duration, log).also {
@@ -362,6 +437,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         it.start(viewModelScope)
                         _proxyProgress.value = it.progress
                     }
+                }
+                if (auto != null) {
+                    save(edit!!.packId, null, quickAdd = false)
+                    return@launch
                 }
                 val opened = _editor.value as? Editor.Ready
                 if (opened?.removeBg == true && !opened.animated) prepareStillCutout() else updatePreview(opened?.frameTime ?: range.start)
@@ -382,7 +461,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 log.add("error", e.message ?: "Download failed")
                 e.raw?.let { log.add("error", "stderr tail:\n$it") }
                 log.save(ctx)
-                _editor.value = Editor.Failed(e.message ?: "Download failed", retry, e.suggestUpdate, e.networkHint, e.raw)
+                val title = auto?.let { "Couldn't change the background" } ?: "Couldn't get the video"
+                _editor.value = Editor.Failed(e.message ?: "Download failed", retry, e.suggestUpdate, e.networkHint, e.raw, title)
             } catch (e: Exception) {
                 jobDir.deleteRecursively()
                 log.add("error", "${e.javaClass.simpleName}: ${e.message}")
@@ -509,9 +589,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val s = _editor.value as? Editor.Ready ?: return@launch
             val (bmp, note) = stillImage(s, t, _log.value)
             _editor.update { cur ->
-                if (cur is Editor.Ready && cur.frameTime == t && cur.removeBg == s.removeBg && cur.crop == s.crop) cur.copy(preview = bmp, cutoutNote = note) else cur
+                if (cur is Editor.Ready && cur.frameTime == t && cur.removeBg == s.removeBg && cur.crop == s.crop && cur.outline == s.outline) cur.copy(preview = bmp, cutoutNote = note) else cur
             }
         }
+    }
+
+    fun setOutline(on: Boolean) {
+        val s = _editor.value as? Editor.Ready ?: return
+        Prefs.setOutline(on)
+        if (on == s.outline) return
+        _editor.value = s.copy(outline = on)
+        if (s.animated) scheduleAnim() else updatePreview(s.frameTime)
     }
 
     fun setRemoveBg(on: Boolean) {
@@ -556,10 +644,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is BackgroundRemover.ModelState.Unavailable -> st.reason
                 else -> "The cut-out model is still downloading"
             }
-            val plain = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) }
+            val plain = withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline) }
             return plain to note
         }
-        return withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video) } to null
+        return withContext(Dispatchers.Default) { StickerImage.compose(StickerImage.frameAt(s.media.video, t), s.crop, s.video, s.outline) } to null
     }
 
     fun setCutModel(m: CutModel) {
@@ -623,9 +711,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun Editor.Ready.animKey() = "${Audio.fmt(range.start)}|${Audio.fmt(range.end)}|$crop|${if (removeBg) cutModel.name else "-"}"
+    private fun Editor.Ready.animKey() = "${Audio.fmt(range.start)}|${Audio.fmt(range.end)}|$crop|${if (removeBg) cutModel.name else "-"}|$outline"
 
-    private fun Editor.Ready.animJob() = proxy?.let { AnimatedSticker.Job(it, range.start, range.length, crop) }
+    private fun Editor.Ready.animJob() = proxy?.let { AnimatedSticker.Job(it, range.start, range.length, crop, outline = outline) }
 
     private var animJob: Job? = null
     private var animSeq = 0
@@ -790,7 +878,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // A cut-out's tray is its own first frame (subject + outline), not the plain crop.
                 val first = withContext(Dispatchers.Default) {
                     (if (r.cutout) android.graphics.BitmapFactory.decodeFile(image.absolutePath) else null)
-                        ?: StickerImage.compose(StickerImage.frameAt(s.media.video, s.range.start), s.crop, s.video)
+                        ?: StickerImage.compose(StickerImage.frameAt(s.media.video, s.range.start), s.crop, s.video, s.outline)
                 }
                 withContext(Dispatchers.IO) { StickerImage.writeTray(first, tray) }
             }
@@ -854,6 +942,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun Editor.Ready.editSettings() = EditSettings(
         start = range.start, end = range.end, frame = frameTime, crop = crop, animated = animated,
         fps = AnimatedSticker.FPS_STOPS[motionStop], removeBg = removeBg, cutModel = cutModel,
+        outline = outline, origin = origin,
     )
 
     /**
@@ -868,11 +957,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val moving = edit != null && edit.animated != s.animated
         val target = if (edit != null && !moving) edit.packId else packId
         val saveBoth = both && s.removeBg && edit == null
+        // Keep both (one-tap background change): the new version goes next to the old one.
+        val beside = s.auto?.keepBoth == true
         // Whatever the store would refuse is refused now, not after a minute of encoding.
         val entry = target?.let { id -> _packs.value.firstOrNull { it.pack.identifier == id } }
         val problem = when {
             moving && edit.mustStay -> "“${edit.packName}” is in WhatsApp and needs at least 3 stickers. Add another sticker to it first."
-            edit != null && !moving -> null
+            edit != null && !moving && !beside -> null
             target == null && _packs.value.size >= MAX_PACKS -> "WhatsApp allows $MAX_PACKS packs per app; delete one first."
             entry != null && entry.status.free < (if (saveBoth) 2 else 1) ->
                 if (saveBoth && entry.status.free == 1) "“${entry.pack.name}” has room for one more sticker, not two." else "“${entry.pack.name}” is full."
@@ -880,6 +971,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (problem != null) {
             say(problem)
+            if (s.auto != null) cancel()
             return
         }
         animJob?.cancel()
@@ -892,7 +984,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val work = s.media.jobDir
                 val sound = File(work, "sound.opus")
-                log.step("encode") { Audio.encodeOpus(ctx, s.media.video, s.range.start, s.range.length, sound, log) }
+                val same = edit?.sound?.takeIf { s.madeRange == s.range && it.isFile }
+                if (same != null) {
+                    log.add("job", "same clip: keeping the sticker's sound as it is")
+                    withContext(Dispatchers.IO) { same.copyTo(sound, overwrite = true) }
+                } else log.step("encode") { Audio.encodeOpus(ctx, s.media.video, s.range.start, s.range.length, sound, log) }
                 val info = withContext(Dispatchers.IO) { Core.checkSound(sound.absolutePath) }
                 log.add("check", "sound ok: $info")
                 // Keep a copy for "Share as audio" (the store moves the original into the pack).
@@ -904,6 +1000,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     makeBoth(s, work, log, ::stage).also { note = it.second }.first
                 } else {
                     val m = makeImage(s, File(work, "one"), log, ::stage)
+                    if (s.auto?.removeBg == true && !m.cutout) throw IllegalStateException("${cutoutNote()}.")
                     if (s.removeBg && !m.cutout) note = "Kept the background: ${cutoutNote()}."
                     listOf(m)
                 }
@@ -917,6 +1014,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val fillers = when {
+                    beside -> 0
                     edit != null && !moving -> edit.fillers
                     quickAdd -> fillersNeeded(entry?.status?.count ?: 0, made.size)
                     else -> 0
@@ -924,7 +1022,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Copies of the last one, so two versions stay next to each other.
                 val variants = if (fillers > 0) {
                     stage("Making Quick-add fillers…")
-                    log.step("fillers") { makeVariants(made.last().s, fillers, work, made.last().anim, log) }
+                    log.step("fillers") { makeVariants(made.last().s, fillers, work, made.last().anim, made.last().image, log) }
                 } else emptyList()
 
                 stage("Saving…")
@@ -935,7 +1033,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val done = mutableListOf<Core.AddResult>()
                     try {
                         for ((i, m) in made.withIndex()) {
-                            val settings = m.s.editSettings().shifted(staged?.offset ?: 0.0).toJson()
+                            val settings = m.s.editSettings().copy(removeBg = m.cutout).shifted(staged?.offset ?: 0.0).toJson()
                             val sourceId = edit?.sourceId ?: done.firstOrNull()?.sourceId
                             val new = Core.NewSticker(
                                 imagePath = m.image.absolutePath,
@@ -945,13 +1043,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 sourceUrl = s.media.sourceUrl,
                                 variantImagePaths = if (i == made.lastIndex) variants.map { it.absolutePath } else emptyList(),
                                 encode = m.encode,
+                                after = edit?.stickerId?.takeIf { beside },
                                 project = when {
                                     sourceId != null -> Core.NewProject(settings, sourceId = sourceId)
                                     staged != null && i == 0 -> Core.NewProject(settings, sourceDir = staged.dir.absolutePath)
                                     else -> null
                                 },
                             )
-                            done += if (edit != null) Core.replaceSticker(root, edit.packId, edit.stickerId, pack, new) else Core.addSticker(root, pack, new)
+                            done += if (edit != null && !beside) Core.replaceSticker(root, edit.packId, edit.stickerId, pack, new) else Core.addSticker(root, pack, new)
                         }
                     } catch (e: Exception) {
                         if (done.isEmpty()) {
@@ -976,7 +1075,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (isActive && _editor.value is Editor.Ready) {
                     val left = edit?.takeIf { moving }?.let { e -> _packs.value.firstOrNull { it.pack.identifier == e.packId && it.pack.addedToWhatsApp } }
                     _editor.value = Editor.Saved(
-                        pack, result.pack.name, shareCopy, s.media.title, result, status, edited = edit != null,
+                        pack, result.pack.name, shareCopy, s.media.title, result, status, edited = edit != null && !beside, count = results.size,
                         alsoChanged = left?.let { it.pack.identifier to it.pack.name }, note = notes.distinct().joinToString(" ").ifBlank { null },
                     )
                 }
@@ -990,9 +1089,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
                 throw e
             } catch (e: Exception) {
-                _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false, savingStage = null) else cur }
                 log.add("error", "${e.javaClass.simpleName}: ${e.message}")
                 log.save(ctx)
+                if (s.auto != null) {
+                    if (_editor.value !is Editor.Ready) return@launch
+                    cancelJob()
+                    withContext(NonCancellable + Dispatchers.IO) { s.media.jobDir.deleteRecursively() }
+                    _editor.value = Editor.Failed(
+                        "${e.message} The sticker is as it was.", { flipBackground(edit!!, s.auto.removeBg, s.auto.keepBoth) }, false,
+                        title = if (s.auto.removeBg) "Couldn't remove the background" else "Couldn't restore the background",
+                    )
+                    return@launch
+                }
+                _editor.update { cur -> if (cur is Editor.Ready) cur.copy(saving = false, savingStage = null) else cur }
                 say(if (edit != null) "Couldn't save the change, the sticker is as it was: ${e.message}" else "Couldn't make the sticker: ${e.message}")
             }
         }
@@ -1002,9 +1111,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Quick add fillers, each a distinct file. Still: neighbouring frames (±0.5 s, ±1 s…).
      * Animated: the same clip and sound re-encoded a few quality steps lower.
      */
-    private suspend fun makeVariants(s: Editor.Ready, count: Int, dir: File, anim: AnimatedSticker.Result?, log: JobLog): List<File> {
+    private suspend fun makeVariants(s: Editor.Ready, count: Int, dir: File, anim: AnimatedSticker.Result?, main: File, log: JobLog): List<File> {
         val out = mutableListOf<File>()
-        val seen = mutableSetOf<Int>()
+        val seen = mutableSetOf(withContext(Dispatchers.IO) { main.readBytes().contentHashCode() })
         if (anim != null) {
             // Same clip and sound (no lip-sync drift), a couple of quality steps apart.
             val job = animJobFor(s, log)?.let { j ->

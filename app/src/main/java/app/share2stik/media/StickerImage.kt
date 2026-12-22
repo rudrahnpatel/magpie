@@ -94,6 +94,14 @@ object StickerImage {
     fun fitInside(maxW: Float, maxH: Float, ratio: Float): Pair<Float, Float> =
         if (maxW / maxH > ratio) (maxH * ratio) to maxH else maxW to (maxW / ratio)
 
+    /**
+     * The rounded picture inside its content box: how far its edge is moved in, and the white
+     * border's width. Without the border the picture runs right to the box's edge.
+     */
+    data class Edge(val inset: Float, val stroke: Float)
+
+    fun edge(inner: Int, outline: Boolean): Edge = if (outline) outlineFor(inner).let { Edge(it / 2, it) } else Edge(0f, 0f)
+
     fun outlineFor(inner: Int) = (inner / 64f).coerceAtLeast(4f)
     fun radiusFor(cw: Int, ch: Int) = minOf(cw, ch) * 0.14f
 
@@ -155,18 +163,18 @@ object StickerImage {
 
     /**
      * The still sticker: the crop of [src] fitted into the 512 canvas (transparent letterbox for
-     * non-square crops), rounded corners and a white outline around the picture itself.
+     * non-square crops), rounded corners and, with [outline], a white border around the picture.
      */
-    fun compose(src: Bitmap?, crop: Crop, video: VideoSize?, inner: Int = SIDE): Bitmap {
+    fun compose(src: Bitmap?, crop: Crop, video: VideoSize?, outline: Boolean, inner: Int = SIDE): Bitmap {
         val out = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         val vw = video?.width ?: src?.width ?: 1
         val vh = video?.height ?: src?.height ?: 1
         val (cw, ch) = contentSize(crop.ratio(vw, vh), inner)
         val box = RectF((SIDE - cw) / 2f, (SIDE - ch) / 2f, (SIDE + cw) / 2f, (SIDE + ch) / 2f)
-        val outline = outlineFor(inner)
+        val edge = edge(inner, outline)
         val radius = radiusFor(cw, ch)
-        val inset = RectF(box).apply { inset(outline / 2, outline / 2) }
+        val inset = RectF(box).apply { inset(edge.inset, edge.inset) }
         c.save()
         c.clipPath(Path().apply { addRoundRect(inset, radius, radius, Path.Direction.CW) })
         if (src != null) {
@@ -180,7 +188,7 @@ object StickerImage {
             c.drawColor(0xFF1A8F70.toInt())
         }
         c.restore()
-        c.drawRoundRect(inset, radius, radius, outlinePaint(outline))
+        if (outline) c.drawRoundRect(inset, radius, radius, outlinePaint(edge.stroke))
         return out
     }
 
@@ -202,25 +210,26 @@ object StickerImage {
      * near-invisible corner pixels, so libwebp never trims the first frame below full canvas) and
      * the blink pixel (alternate frames, so a still video still gives distinct frames).
      * The content always fills the canvas on its long axis. Returns the content size. Files are
-     * reused when they exist, so name them by content size.
+     * reused when they exist, so name them by content size and outline. Without [outline] the
+     * mask covers the whole content box and the overlay holds only the corner marks.
      */
-    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File, blinkAlpha: Int = 5): Pair<Int, Int> {
+    fun writeAnimAssets(ratio: Float, mask: File, overlay: File, blink: File, outline: Boolean, blinkAlpha: Int = 5): Pair<Int, Int> {
         val (cw, ch) = contentSize(ratio, SIDE)
         if (mask.exists() && overlay.exists() && blink.exists()) return cw to ch
-        val outline = outlineFor(SIDE)
+        val edge = edge(SIDE, outline)
         val radius = radiusFor(cw, ch)
         val m = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
         Canvas(m).apply {
             drawColor(Color.BLACK)
-            val r = RectF(0f, 0f, cw.toFloat(), ch.toFloat()).apply { inset(outline / 2, outline / 2) }
+            val r = RectF(0f, 0f, cw.toFloat(), ch.toFloat()).apply { inset(edge.inset, edge.inset) }
             drawRoundRect(r, radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
         }
         mask.outputStream().use { m.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val o = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
         Canvas(o).apply {
             val box = RectF((SIDE - cw) / 2f, (SIDE - ch) / 2f, (SIDE + cw) / 2f, (SIDE + ch) / 2f)
-            box.inset(outline / 2, outline / 2)
-            drawRoundRect(box, radius, radius, outlinePaint(outline))
+            box.inset(edge.inset, edge.inset)
+            if (outline) drawRoundRect(box, radius, radius, outlinePaint(edge.stroke))
             val dot = Paint().apply { color = Color.argb(6, 255, 255, 255) }
             for ((x, y) in listOf(0f to 0f, SIDE - 2f to 0f, 0f to SIDE - 2f, SIDE - 2f to SIDE - 2f)) drawRect(x, y, x + 2, y + 2, dot)
         }

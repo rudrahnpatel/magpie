@@ -88,11 +88,16 @@ object Core {
         val variantOf: String?,
         val durationMs: Long,
         val sourceUrl: String?,
-        /** "animated", "still" or "photo"; null on stickers from before it was stored. */
-        val madeAs: String?,
+        /** How its picture was made ("kind", "crop", "fps", "cutout" …); null on the oldest stickers. */
+        val encode: JSONObject?,
         /** What reopens it in the editor; null = made before edit projects, or they were cleared. */
         val project: Project?,
-    )
+    ) {
+        /** "animated", "still" or "photo"; null when unknown. */
+        val madeAs: String? get() = encode?.optStringOrNull("kind")
+        /** Its background was removed. */
+        val cutout: Boolean get() = encode?.optBoolean("cutout") == true
+    }
 
     /** An edit project: the stored source folder's id and the editor settings (EditSettings). */
     data class Project(val source: String, val settings: JSONObject)
@@ -128,7 +133,7 @@ object Core {
             variantOf = o.optStringOrNull("variant_of"),
             durationMs = o.optLong("duration_ms"),
             sourceUrl = o.optStringOrNull("source_url"),
-            madeAs = o.optJSONObject("encode")?.optStringOrNull("kind"),
+            encode = o.optJSONObject("encode"),
             project = o.optJSONObject("project")?.let { Project(it.getString("source"), it.optJSONObject("settings") ?: JSONObject()) },
         )
     }
@@ -220,6 +225,8 @@ object Core {
         val emojis: List<String> = emptyList(),
         val encode: JSONObject? = null,
         val project: NewProject? = null,
+        /** Put it right after this sticker instead of at the end of the pack. */
+        val after: String? = null,
     )
 
     /** The new sticker's edit project: [sourceDir] is moved into the store, or [sourceId] is one already there. */
@@ -240,6 +247,7 @@ object Core {
             .put("variant_image_paths", JSONArray(s.variantImagePaths))
             .put("max_sound_ms", (limits.maxClipS * 1000).toLong())
             .put("encode", s.encode ?: JSONObject.NULL)
+            .put("after", s.after ?: JSONObject.NULL)
             .put("project", s.project?.let { p ->
                 JSONObject().put("settings", p.settings).put("source_dir", p.sourceDir ?: JSONObject.NULL).put("source_id", p.sourceId ?: JSONObject.NULL)
             } ?: JSONObject.NULL)
@@ -272,6 +280,14 @@ object Core {
 
     /** Makes every sticker non-editable and deletes the stored sources; returns the bytes freed. */
     fun clearProjects(root: String): Long = (invoke("clear_projects", root(root)) as Number).toLong()
+
+    /** Where a sticker's sound sits in a video; trust [startS] only when [confident]. */
+    data class SoundMatch(val startS: Double, val score: Double, val runnerUp: Double, val confident: Boolean)
+
+    /** Both files are mono s16le PCM at [rate]. Null = nothing to compare (silent, too short). */
+    fun matchSound(full: String, clip: String, rate: Int): SoundMatch? =
+        (invoke("match_sound", JSONObject().put("full", full).put("clip", clip).put("sample_rate", rate)) as? JSONObject)
+            ?.let { SoundMatch(it.getDouble("start_s"), it.getDouble("score"), it.getDouble("runner_up"), it.getBoolean("confident")) }
 
     private fun parseAdd(o: JSONObject): AddResult {
         val w = o.getJSONArray("warnings")

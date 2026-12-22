@@ -239,10 +239,20 @@ object LocalImport {
 
 object Audio {
     const val PCM_RATE = 8000
+    private const val MATCH_S = 900
 
     /** Mono 8 kHz s16le PCM for the waveform (small: 16 KB per second). */
     suspend fun extractPcm(ctx: Context, video: File, out: File, log: JobLog?) {
         Tools.ffmpeg(ctx, log = log, args = listOf("-i", video.absolutePath, "-vn", "-ac", "1", "-ar", PCM_RATE.toString(), "-f", "s16le", out.absolutePath))
+    }
+
+    /**
+     * [extractPcm] on the file's own clock, for finding a sticker's sound in it: a track that
+     * starts late or has a gap gets silence there. At most [MATCH_S] seconds.
+     */
+    suspend fun extractTimedPcm(ctx: Context, file: File, out: File, log: JobLog?) {
+        Tools.ffmpeg(ctx, log = log, args = listOf("-loglevel", "error", "-t", MATCH_S.toString(), "-i", file.absolutePath, "-vn", "-ac", "1",
+            "-af", "aresample=$PCM_RATE:async=1:first_pts=0", "-f", "s16le", out.absolutePath))
     }
 
     /**

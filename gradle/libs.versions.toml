@@ -8,6 +8,7 @@ coreKtx = "1.20.0"
 media3 = "1.11.2"
 youtubedl = "0.18.1"
 junit = "4.13.2"
+robolectric = "4.16"
 mlkitSubjectSegmentation = "16.0.0-beta1"
 mlkitSelfieSegmentation = "16.0.0-beta6"
 
@@ -28,6 +29,7 @@ media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp"
 youtubedl-library = { module = "io.github.junkfood02.youtubedl-android:library", version.ref = "youtubedl" }
 youtubedl-ffmpeg = { module = "io.github.junkfood02.youtubedl-android:ffmpeg", version.ref = "youtubedl" }
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 mlkit-subject-segmentation = { module = "com.google.android.gms:play-services-mlkit-subject-segmentation", version.ref = "mlkitSubjectSegmentation" }
 mlkit-selfie-segmentation = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkitSelfieSegmentation" }
 

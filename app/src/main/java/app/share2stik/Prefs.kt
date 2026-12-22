@@ -27,12 +27,17 @@ object Prefs {
     private val _saveBoth = MutableStateFlow(false)
     val saveBoth: StateFlow<Boolean> = _saveBoth
 
+    /** White border around normal (not cut-out) stickers: off until switched on, then the last choice. */
+    private val _outline = MutableStateFlow(false)
+    val outline: StateFlow<Boolean> = _outline
+
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         _debug.value = sp.getBoolean("debug", false)
         _forceIpv4.value = sp.getBoolean("force_ipv4", true)
         _motionStop.value = sp.getInt("motion_stop", 0)
+        _outline.value = sp.getBoolean("outline", false)
         _nativeEncoder.value = sp.getBoolean("native_encoder", true)
         _saveBoth.value = sp.getBoolean("save_both", false)
     }
@@ -40,6 +45,7 @@ object Prefs {
     fun setDebug(v: Boolean) { sp.edit().putBoolean("debug", v).apply(); _debug.value = v }
     fun setForceIpv4(v: Boolean) { sp.edit().putBoolean("force_ipv4", v).apply(); _forceIpv4.value = v }
     fun setMotionStop(v: Int) { sp.edit().putInt("motion_stop", v).apply(); _motionStop.value = v }
+    fun setOutline(v: Boolean) { sp.edit().putBoolean("outline", v).apply(); _outline.value = v }
     fun setNativeEncoder(v: Boolean) { sp.edit().putBoolean("native_encoder", v).apply(); _nativeEncoder.value = v }
     fun setSaveBoth(v: Boolean) { sp.edit().putBoolean("save_both", v).apply(); _saveBoth.value = v }
 

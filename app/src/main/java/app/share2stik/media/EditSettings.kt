@@ -21,6 +21,10 @@ data class EditSettings(
     val fps: Int = AnimatedSticker.FPS_STOPS.first(),
     val removeBg: Boolean = false,
     val cutModel: CutModel = CutModel.PERSON,
+    /** The white border of a normal sticker. */
+    val outline: Boolean = false,
+    /** Where the stored file starts in the original video, so the editor can show the original's times. */
+    val origin: Double = 0.0,
 ) {
     val motionStop: Int
         get() = AnimatedSticker.FPS_STOPS.indices.minBy { kotlin.math.abs(AnimatedSticker.FPS_STOPS[it] - fps) }
@@ -28,6 +32,7 @@ data class EditSettings(
     /** The same settings for a file that starts [offset] seconds into this one's. */
     fun shifted(offset: Double) = copy(
         start = (start - offset).coerceAtLeast(0.0), end = (end - offset).coerceAtLeast(0.0), frame = (frame - offset).coerceAtLeast(0.0),
+        origin = origin + offset,
     )
 
     fun toJson(): JSONObject = JSONObject()
@@ -42,6 +47,7 @@ data class EditSettings(
             .apply { crop.free?.let { put("free", it.toDouble()) } })
         .put("animated", animated).put("fps", fps)
         .put("remove_bg", removeBg).put("cut_model", cutModel.name)
+        .put("outline", outline).put("origin_s", origin)
 
     companion object {
         private val PHOTO_NAME = Regex("photo_\\d{1,3}\\.(jpg|png|webp)")
@@ -69,7 +75,34 @@ data class EditSettings(
                 fps = o.optInt("fps", d.fps),
                 removeBg = o.optBoolean("remove_bg"),
                 cutModel = CutModel.entries.firstOrNull { it.name == o.optString("cut_model") } ?: d.cutModel,
+                outline = o.optBoolean("outline", true), // every sticker had it before it was a choice
+                origin = num(o, "origin_s", 0.0).coerceAtLeast(0.0),
             )
         }
+    }
+}
+
+/**
+ * What a sticker without an edit project still tells about its making: its `encode` record has
+ * held the crop since stickers could be cropped, and a still's frame time. The clip's range isn't
+ * there; [Core.matchSound] finds it. [frame] is in the time of the file it was made from.
+ */
+data class OldMake(val crop: Crop?, val frame: Double?, val fps: Int?) {
+    companion object {
+        private val CROP = Regex("""^Crop\(aspect=(\w+), cx=([\d.Ee-]+), cy=([\d.Ee-]+), scale=([\d.Ee-]+)(?:, free=(null|[\d.Ee-]+))?\)$""")
+
+        fun parseCrop(text: String?): Crop? {
+            val g = CROP.find(text ?: return null)?.groupValues ?: return null
+            val aspect = Aspect.entries.firstOrNull { it.name == g[1] } ?: return null
+            fun frac(i: Int) = g[i].toFloatOrNull()?.takeIf { it in 0f..1f }
+            return Crop(aspect, frac(2) ?: return null, frac(3) ?: return null, (frac(4) ?: return null).coerceAtLeast(Crop.MIN_SCALE),
+                g[5].toFloatOrNull()?.takeIf { it in 0.05f..20f })
+        }
+
+        fun of(encode: JSONObject?) = OldMake(
+            parseCrop(encode?.optString("crop")),
+            encode?.optDouble("frame_s")?.takeIf { it.isFinite() && it >= 0 },
+            encode?.optInt("fps")?.takeIf { it > 0 },
+        )
     }
 }

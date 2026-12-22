@@ -207,6 +207,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 }
             }
             BackupSettingsRow(hasPacks = vm.packs.collectAsStateWithLifecycle().value.isNotEmpty())
+            Group { EditProjectsRow(vm) }
             UpdateSettingsRow()
             if (logs.isNotEmpty()) {
                 Group {

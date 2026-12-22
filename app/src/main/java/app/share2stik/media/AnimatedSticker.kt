@@ -90,11 +90,15 @@ object AnimatedSticker {
         val lengthS: Double,
         val crop: Crop,
         val picture: PictureEncoder? = null,
+        /** White border around the picture (a cut-out's own outline is part of [picture]). */
+        val outline: Boolean = false,
     ) {
         val ratio get() = crop.ratio(proxy.width, proxy.height)
         /** Content box on the 512 canvas: fills it on the long axis. */
         val content get() = StickerImage.contentSize(ratio, StickerImage.SIDE)
-        val key get() = "${proxy.dir}|${Audio.fmt(startS)}|${Audio.fmt(lengthS)}|$crop|${picture?.key}"
+        val key get() = "${proxy.dir}|${Audio.fmt(startS)}|${Audio.fmt(lengthS)}|$crop|${picture?.key}|$outline"
+        /** Names the mask and overlay files: they depend on the content size and the border. */
+        val assets get() = "${content.first}x${content.second}${if (outline) "_o" else ""}"
     }
 
     data class Result(
@@ -247,7 +251,7 @@ object AnimatedSticker {
 
     /**
      * Encodes [job] at [fps] with [rung] into [out]: crop → detail size → back to full content
-     * size → rounded mask → centred on 512 → outline. Frames are capped at floor(length × fps)
+     * size → rounded mask → centred on 512 → outline, if on. Frames are capped at floor(length × fps)
      * so the animation never runs past the sound. A near-invisible corner pixel blinks between
      * two alphas so a still video still gives ≥2 distinct frames (libwebp merges equal ones).
      */
@@ -257,12 +261,12 @@ object AnimatedSticker {
             await(job)
             return it.encode(ctx, job, fps, rung, frames(job.lengthS, fps), out, work, log, cpu, variant)
         }
-        val sz = "${job.content.first}x${job.content.second}"
+        val sz = job.assets
         val mask = File(work, "mask_$sz.png")
         val overlay = File(work, "overlay_$sz.png")
         // Quick-add fillers differ only in the blink pixel's alpha: distinct files, same picture and size.
         val blink = File(work, "blink_${sz}_$variant.png")
-        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, blinkAlpha = 5 - variant) }
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline, blinkAlpha = 5 - variant) }
         val (dw, dh) = StickerImage.contentSize(job.ratio, rung.detail)
         val down = if (dw < cw) "scale=$dw:$dh:flags=lanczos,scale=$cw:$ch:flags=bicubic" else "scale=$cw:$ch:flags=lanczos"
         val n = frames(job.lengthS, fps)
@@ -413,11 +417,11 @@ object AnimatedSticker {
         val f = File(work, "frames_${Integer.toHexString(job.key.hashCode())}.rgba")
         if (f.length() > 0 && f.length() % frameBytes == 0L) return@withLock f to (f.length() / frameBytes).toInt()
         work.listFiles { x -> x.name.startsWith("frames_") }?.forEach(File::delete)
-        val sz = "${job.content.first}x${job.content.second}"
+        val sz = job.assets
         val mask = File(work, "mask_$sz.png")
         val overlay = File(work, "overlay_$sz.png")
         val blink = File(work, "blink_${sz}_0.png")
-        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink) }
+        val (cw, ch) = withContext(Dispatchers.IO) { StickerImage.writeAnimAssets(job.ratio, mask, overlay, blink, job.outline) }
         await(job)
         val tmp = File(work, "frames.tmp")
         val graph = "[0:v]fps=$RAW_FPS,${cropFilter(job)},scale=$cw:$ch:flags=lanczos,format=rgba[v];" +
