@@ -35,7 +35,7 @@ fun UpdateSettingsRow() {
             Column(Modifier.weight(1f)) {
                 Text("Check for updates", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Stikah ${Updater.currentVersionLabel()}" + if (BuildConfig.DEBUG) " · debug build" else "",
+                    "Magpie ${Updater.currentVersionLabel()}" + if (BuildConfig.DEBUG) " · debug build" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

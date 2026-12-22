@@ -34,7 +34,9 @@ android {
     ndkVersion = ndkVersionUsed
 
     defaultConfig {
-        applicationId = "app.share2stik"
+        // Never change this once published: Android and WhatsApp would see a different app. The code's
+        // namespace is still app.share2stik (the JNI entry point is named after it).
+        applicationId = "app.magpiestickers"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -59,6 +61,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Same key as releases when it is here, so a release installs over a debug build (and
+            // back) and keeps the packs.
+            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
+        }
         release {
             // R8 stays off: youtubedl-android (Jackson reflection), the JNI core and the WhatsApp
             // provider would all need keep rules, and the APK is ~all native payload anyway.

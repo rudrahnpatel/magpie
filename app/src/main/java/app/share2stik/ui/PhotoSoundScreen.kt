@@ -295,7 +295,7 @@ private fun SoundPanel(s: PhotoState, pvm: PhotoSoundViewModel, vm: MainViewMode
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) pvm.soundFromFile(uri) }
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) pvm.startRecording()
-        else pvm.say("Stikah needs the microphone to record. Allow it in the app's settings, or use a link or a file.")
+        else pvm.say("Magpie needs the microphone to record. Allow it in the app's settings, or use a link or a file.")
     }
     val record = {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) pvm.startRecording()

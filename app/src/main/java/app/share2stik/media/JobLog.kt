@@ -43,7 +43,7 @@ class JobLog(val title: String) {
     fun snapshot(): List<String> = synchronized(lines) { ArrayList(lines) }
 
     fun text(): String = buildString {
-        append("Stikah job: ").append(title).append('\n')
+        append("Magpie job: ").append(title).append('\n')
         append("started: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(Date(started))).append('\n')
         snapshot().forEach { append(it).append('\n') }
     }

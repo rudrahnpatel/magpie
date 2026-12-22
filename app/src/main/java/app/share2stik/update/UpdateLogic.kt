@@ -67,7 +67,7 @@ object UpdateLogic {
     /**
      * The APK for a device supporting [deviceAbis] (most preferred first, as Build.SUPPORTED_ABIS):
      * one named for the first ABI that has one, else one with no ABI in its name. Our release
-     * script names the arm64 build `stikah-<v>.apk` (no ABI), which is the fallback match.
+     * script names the arm64 build `magpie-<v>.apk` (no ABI), which is the fallback match.
      */
     fun pickApk(assets: List<ReleaseAsset>, deviceAbis: List<String>): ReleaseAsset? {
         val apks = assets.filter { it.isApk && it.url.isNotEmpty() }
