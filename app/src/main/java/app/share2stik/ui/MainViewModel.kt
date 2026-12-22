@@ -207,7 +207,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
         cleanOldJobs()
         // Keep yt-dlp fresh: on first launch and then at most once a day, in the background.
-        if (YtDlp.updateDue()) updateYtDlp(quiet = true)
+        if (YtDlp.updateDue(ctx)) updateYtDlp(quiet = true)
         else if (Prefs.ytDlpVersion == null) viewModelScope.launch { _ytDlpVersion.value = runCatching { YtDlp.readVersion(ctx) }.getOrNull() }
     }
 
@@ -313,10 +313,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog, linkStartS: Double? = null, suggest: Boolean = true): SourceMedia {
         val seq = jobSeq
         // A fresh install ships an old yt-dlp; Instagram/YouTube break those. Update before the first download.
-        if (YtDlp.neverUpdated()) {
+        if (YtDlp.neverUpdated(ctx)) {
             _editor.value = Editor.Preparing("Updating yt-dlp…", null, true, "First run: fetching the latest yt-dlp")
             updateJob?.join()
-            if (YtDlp.neverUpdated()) {
+            if (YtDlp.neverUpdated(ctx)) {
                 runCatching { log.step("update yt-dlp") { YtDlp.update(ctx, log) } }
                     .onFailure { log.add("update!", "update failed, using the current yt-dlp: ${it.message}") }
                 _ytDlpVersion.value = Prefs.ytDlpVersion

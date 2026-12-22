@@ -10,6 +10,15 @@ import org.junit.Test
 
 class PureLogicTest {
     @Test
+    fun ytDlpStateOnlyCountsForItsOwnFile() {
+        val y = app.share2stik.media.YtDlp
+        assertTrue(y.stateFits(3_170_726, 3_170_726))
+        assertFalse("settings from another install", y.stateFits(3_080_686, 3_170_726))
+        assertFalse("saved before the size was kept", y.stateFits(0, 3_170_726))
+        assertFalse("no yt-dlp unpacked yet", y.stateFits(0, 0))
+    }
+
+    @Test
     fun whatsAppVersionGate() {
         assertTrue(WhatsApp.tooOldForSounds("2.25.30.12"))
         assertTrue(WhatsApp.tooOldForSounds("2.26.48.9"))

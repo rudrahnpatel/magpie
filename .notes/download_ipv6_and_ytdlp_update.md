@@ -108,3 +108,10 @@ sequenceDiagram
   yt-dlp is what produced the false "login" error.
 - **android_vr first for YouTube**: 25 s of JS solving on every download is the single biggest
   delay; the retry keeps compatibility when that client breaks.
+
+## The saved version belongs to one file (22 Dec 2026)
+
+Settings copied from the old app id said "checked, 2026.12.12" while the new install still had the bundled
+2025.11.12, so the update before the first download was skipped and Instagram refused the reel. The saved
+version and check time now carry the size of the yt-dlp file they describe (`Prefs.ytDlpSize`,
+`YtDlp.stateFits`); if it doesn't match the file on disk, it counts as never updated.

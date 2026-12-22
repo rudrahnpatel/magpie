@@ -269,7 +269,7 @@ class PhotoSoundViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fetchSound(url: String, platform: String?, opts: DlOptions, what: String = url) {
         fetch(what) { dir, log ->
-            if (YtDlp.neverUpdated()) {
+            if (YtDlp.neverUpdated(ctx)) {
                 setSound(PhotoSound.Loading("Updating yt-dlp…", null, "First run: fetching the latest yt-dlp"))
                 runCatching { log.step("update yt-dlp") { YtDlp.update(ctx, log) } }
                     .onFailure { log.add("update!", "update failed, using the current yt-dlp: ${it.message}") }

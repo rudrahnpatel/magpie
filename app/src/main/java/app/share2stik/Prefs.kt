@@ -50,6 +50,11 @@ object Prefs {
     fun setSaveBoth(v: Boolean) { sp.edit().putBoolean("save_both", v).apply(); _saveBoth.value = v }
 
     /** Last successful yt-dlp update check (ms since epoch), 0 = never. */
+    /** Size of the yt-dlp file the two values around this describe; see YtDlp.stateFits. */
+    var ytDlpSize: Long
+        get() = sp.getLong("ytdlp_size", 0)
+        set(v) { sp.edit().putLong("ytdlp_size", v).apply() }
+
     var ytDlpCheckedAt: Long
         get() = sp.getLong("ytdlp_checked_at", 0)
         set(v) { sp.edit().putLong("ytdlp_checked_at", v).apply() }

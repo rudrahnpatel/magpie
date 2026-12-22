@@ -169,8 +169,16 @@ object YtDlp {
         v
     }
 
-    fun neverUpdated(): Boolean = Prefs.ytDlpCheckedAt == 0L
-    fun updateDue(): Boolean = System.currentTimeMillis() - Prefs.ytDlpCheckedAt > UPDATE_EVERY_MS
+    /**
+     * The saved version and check time only count for the file they were saved for. Settings can
+     * outlive it: they were copied to another app id once, and a newer app can unpack its own
+     * bundled copy over it. That one is old, and sites refuse it.
+     */
+    fun stateFits(savedSize: Long, fileSize: Long): Boolean = savedSize > 0 && savedSize == fileSize
+    private fun stateFits(ctx: Context) = stateFits(Prefs.ytDlpSize, file(ctx).length())
+
+    fun neverUpdated(ctx: Context): Boolean = Prefs.ytDlpCheckedAt == 0L || !stateFits(ctx)
+    fun updateDue(ctx: Context): Boolean = neverUpdated(ctx) || System.currentTimeMillis() - Prefs.ytDlpCheckedAt > UPDATE_EVERY_MS
 
     /**
      * Updates yt-dlp to the latest stable release with our own downloader (GitHub API → asset →
@@ -183,6 +191,7 @@ object YtDlp {
     suspend fun update(ctx: Context, log: JobLog): String = fileLock.withLock {
         withContext(Dispatchers.IO) {
             Tools.ensureInit(ctx)
+            if (!stateFits(ctx)) Prefs.ytDlpVersion = null
             val before = Prefs.ytDlpVersion
             log.add("update", "checking for a new yt-dlp (stable), current ${before ?: "bundled"}")
             var ok = false
@@ -192,6 +201,7 @@ object YtDlp {
             } finally {
                 // Success: next check in a day. Failure: try again in an hour, not on every download.
                 Prefs.ytDlpCheckedAt = System.currentTimeMillis() - if (ok) 0 else UPDATE_EVERY_MS - RETRY_AFTER_FAIL_MS
+                Prefs.ytDlpSize = file(ctx).length()
             }
             val v = readVersion(ctx, log)
             log.add("update", "yt-dlp in use: ${v ?: "?"}")
