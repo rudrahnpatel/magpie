@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.share2stik.Paths
 import app.share2stik.core.Core
+import app.share2stik.core.ReplayCore
 import app.share2stik.media.AnimatedSticker
 import app.share2stik.media.EditSettings
 import app.share2stik.media.EditSource
@@ -117,6 +118,8 @@ sealed interface Editor {
         val madeRange: Core.Range? = null,
         /** How reopening a sticker without its project went. */
         val editNote: String? = null,
+        /** YouTube's "most replayed" graph in [media]'s times; null = none, and nothing of it shows. */
+        val replay: ReplayState? = null,
     ) : Editor
 
     /**
@@ -300,13 +303,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             say("This sticker's link can't be read any more.")
             return
         }
-        start(link.url, t) { jobDir, log -> download(link.url, link.platform, jobDir, log, link.startS) }
+        start(link.url, t) { jobDir, log -> download(link.url, link.platform, jobDir, log, link.startS, suggest = false) }
     }
 
     /** Long videos (> 2 min) stop after resolving and open this picker (SectionPicker.kt). */
     val sectionPicker = SectionPickerHost()
 
-    private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog, linkStartS: Double? = null): SourceMedia {
+    /** [suggest]: the section picker opens on the most replayed part (not when looking for an old sticker's clip). */
+    private suspend fun download(url: String, platform: String?, jobDir: File, log: JobLog, linkStartS: Double? = null, suggest: Boolean = true): SourceMedia {
         val seq = jobSeq
         // A fresh install ships an old yt-dlp; Instagram/YouTube break those. Update before the first download.
         if (YtDlp.neverUpdated()) {
@@ -323,7 +327,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Sections.fetch takes YtDlp.fileLock itself, and not while the section picker waits.
         // "yt-dlp total" includes time spent in the section picker; "section download" is the real cost there.
         return log.step("yt-dlp total") {
-            Sections.fetch(ctx, url, platform, jobDir, log, ask = { probe -> sectionPicker.ask(url, probe, linkStartS) }) { p ->
+            Sections.fetch(ctx, url, platform, jobDir, log, ask = { probe -> sectionPicker.ask(url, probe, linkStartS, suggest) }) { p ->
                 val stage = when {
                     p.detail.startsWith("Merging") -> "Merging audio and video…"
                     p.fraction != null -> "Downloading (≤720p)…"
@@ -337,7 +341,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     Editor.Preparing(stage, p.fraction, true, p.detail, since)
                 }
             }
-        }
+        }.copy(linkStartS = linkStartS)
     }
 
     /** Where the old sticker's sound is in [video]; null when it can't be compared. */
@@ -385,8 +389,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 pcm.delete()
                 val duration = probe?.takeIf { it > 0 } ?: wf.durationS
                 if (duration < 0.2) throw DownloadException("This video has no usable sound.")
-                // A section opens on the part the user marked; anything else on the loudest 5 s.
-                // A stored sticker opens as it was made.
+                // A stored sticker opens as it was made, a section on the part the user marked, anything
+                // else at the link's time, on the most replayed part, or on the loudest 5 s.
                 val set = edit?.settings
                 var match: Core.SoundMatch? = null
                 if (edit != null && set == null && edit.sound != null) {
@@ -399,10 +403,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     match?.confident == true -> Core.adjustClip(match.startS, match.startS + edit!!.durationS, duration, Core.Handle.START)
                     else -> null
                 }
-                val range = made ?: media.section?.let { sec ->
-                    val off = sec.start - sec.dlStart
-                    Core.adjustClip(off, off + (sec.end - sec.start), duration, Core.Handle.START)
-                } ?: Core.defaultClip(duration, wf.peaks)
+                // Settled before the proxy starts below, so the first chunk it builds is this one's.
+                val opening = ReplayCore.open(
+                    duration, media.section?.dlStart ?: 0.0, media.replay, made,
+                    media.section?.let { Core.Range(it.start - it.dlStart, it.end - it.dlStart) },
+                    media.linkStartS.takeIf { edit == null }, editing = edit != null,
+                )
+                val range = opening.range ?: Core.defaultClip(duration, wf.peaks)
+                log.add("job", "clip opens at ${Audio.fmt(range.start)} s (${opening.from ?: "loudest part"})")
                 val size = withContext(Dispatchers.IO) { StickerImage.videoSize(media.video) }
                 log.add("job", "ready: ${"%.1f".format(duration)} s video, ${size?.width}x${size?.height} · ${log.timingSummary()}")
                 withContext(Dispatchers.IO) { log.save(ctx) }
@@ -410,6 +418,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     media, duration, wf.peaks, range, range.start, null, size,
                     animated = size != null, motionStop = Prefs.motionStop.value, autoMotion = Prefs.motionStop.value == 0, edit = edit,
                     auto = auto, outline = Prefs.outline.value, origin = set?.origin ?: media.section?.dlStart ?: 0.0, madeRange = made,
+                    replay = opening.replay?.let { g ->
+                        // The clip may be on a peak already: put there above, or picked in the section picker.
+                        val at = g.peaks.indexOfFirst { kotlin.math.abs(ReplayCore.clipAt(it, range.length, duration).start - range.start) < 0.05 }
+                        if (at >= 0) ReplayState(g, at, range) else ReplayState(g)
+                    },
                 )
                 _editor.value = when {
                     edit == null -> ready
@@ -544,9 +557,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _editor.value as? Editor.Ready ?: return
         val r = Core.adjustClip(start, end, s.duration, handle)
         val frame = s.frameTime.coerceIn(r.start, r.end)
-        _editor.value = s.copy(range = r, frameTime = frame)
-        if (frame != s.frameTime || handle != Core.Handle.END) updatePreview(frame)
-        proxy?.focus(r.start, r.length)
+        setRange(s.copy(range = r, frameTime = frame), redraw = frame != s.frameTime || handle != Core.Handle.END)
+    }
+
+    /** "Next peak": puts the clip, as long as it is now, on the next most replayed part. */
+    fun nextPeak() {
+        val s = _editor.value as? Editor.Ready ?: return
+        val i = s.replay?.next() ?: return
+        val r = ReplayCore.clipAt(s.replay.graph.peaks[i], s.range.length, s.duration)
+        setRange(s.copy(range = r, frameTime = r.start, replay = s.replay.copy(peak = i, range = r)), redraw = true)
+    }
+
+    private fun setRange(s: Editor.Ready, redraw: Boolean) {
+        _editor.value = s
+        if (redraw) updatePreview(s.frameTime)
+        proxy?.focus(s.range.start, s.range.length)
         scheduleAnim()
     }
 

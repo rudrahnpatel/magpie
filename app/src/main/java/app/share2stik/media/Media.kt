@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import app.share2stik.core.Replay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -14,7 +15,13 @@ import java.util.Locale
  * A video ready for clipping: the file plus what we know about it. For a section of a long
  * video, [section] says where the file sits in the original (see Sections.kt).
  */
-data class SourceMedia(val video: File, val title: String?, val sourceUrl: String?, val jobDir: File, val section: SectionInfo? = null)
+data class SourceMedia(
+    val video: File, val title: String?, val sourceUrl: String?, val jobDir: File, val section: SectionInfo? = null,
+    /** YouTube's "most replayed" graph, in the original video's times. */
+    val replay: Replay? = null,
+    /** The link's own start time (`t=`), in the original video. */
+    val linkStartS: Double? = null,
+)
 
 /** [raw] is yt-dlp's stderr tail, shown in debug mode. */
 open class DownloadException(message: String, val raw: String? = null, val suggestUpdate: Boolean = false, val networkHint: Boolean = false) : Exception(message)
