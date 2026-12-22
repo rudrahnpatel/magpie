@@ -526,6 +526,11 @@ pub fn assemble(w: usize, h: usize, frames: &[MuxFrame]) -> Result<Vec<u8>, Stri
 /// Decodes an animated WebP into full canvases (RGBA, not premultiplied) with each frame's end
 /// timestamp in ms. For tests and the benchmark.
 pub fn decode_anim(b: &[u8]) -> Result<(usize, usize, Vec<(Vec<u8>, u32)>), String> {
+    decode_anim_frames(b, usize::MAX)
+}
+
+/// [decode_anim] for at most the first [max] canvases (the validator's first-frame check).
+pub fn decode_anim_frames(b: &[u8], max: usize) -> Result<(usize, usize, Vec<(Vec<u8>, u32)>), String> {
     unsafe {
         let mut opts: w::WebPAnimDecoderOptions = std::mem::zeroed();
         if w::WebPAnimDecoderOptionsInit(&mut opts) == 0 {
@@ -545,7 +550,7 @@ pub fn decode_anim(b: &[u8]) -> Result<(usize, usize, Vec<(Vec<u8>, u32)>), Stri
         }
         let (cw, ch) = (info.canvas_width as usize, info.canvas_height as usize);
         let mut out = vec![];
-        while w::WebPAnimDecoderHasMoreFrames(dec) != 0 {
+        while out.len() < max && w::WebPAnimDecoderHasMoreFrames(dec) != 0 {
             let mut buf: *mut u8 = std::ptr::null_mut();
             let mut ts: i32 = 0;
             if w::WebPAnimDecoderGetNext(dec, &mut buf, &mut ts) == 0 {

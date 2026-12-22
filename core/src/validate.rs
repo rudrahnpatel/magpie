@@ -212,7 +212,65 @@ pub fn check_animated_sticker(b: &[u8]) -> Result<AnimInfo, String> {
             f.width, f.height, f.x, f.y
         ));
     }
+    check_first_frame_content(b)?;
     Ok(a)
+}
+
+/// Frames looked at after the first one by [check_first_frame_content].
+const FIRST_FRAME_COMPARE: usize = 6;
+
+/// Share of the opaque pixels in the most common colour (4 bits per channel), the opaque count,
+/// and whether the opaque area is a shape rather than its bounding rectangle. RGBA canvas.
+fn flatness(px: &[u8], w: usize) -> (f64, usize, bool) {
+    let mut bins = vec![0u32; 4096];
+    let (mut n, mut x0, mut y0, mut x1, mut y1) = (0usize, usize::MAX, usize::MAX, 0usize, 0usize);
+    for (i, p) in px.chunks_exact(4).enumerate() {
+        if p[3] < 128 {
+            continue;
+        }
+        n += 1;
+        bins[((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4)] += 1;
+        let (x, y) = (i % w, i / w);
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    if n == 0 {
+        return (0.0, 0, false);
+    }
+    let top = *bins.iter().max().unwrap() as f64 / n as f64;
+    let rect = (x1 - x0 + 1) * (y1 - y0 + 1);
+    (top, n, (n as f64) < rect as f64 * 0.97)
+}
+
+/// WhatsApp shows an animated sticker's first frame whenever it isn't playing, and the loop rests
+/// on it, so that frame must be the real picture. Rejects a first frame whose visible area is one
+/// flat colour *in the shape of a subject* (not a rectangle: a clip that opens on a black or white
+/// card is a legit, if dull, sticker) while the frames after it are not flat: the "white
+/// silhouette" a cut-out showed when its picture stream started a frame after its outline stream.
+/// Files libwebp can't decode were already judged on their structure and are left alone here.
+pub fn check_first_frame_content(b: &[u8]) -> Result<(), String> {
+    let Ok((w, _h, frames)) = crate::anim_webp::decode_anim_frames(b, 1 + FIRST_FRAME_COMPARE) else {
+        return Ok(());
+    };
+    if frames.len() < 2 || w == 0 {
+        return Ok(());
+    }
+    let (top0, n0, shaped) = flatness(&frames[0].0, w);
+    // Tiny visible areas (a few marks on a transparent canvas) say nothing about the picture.
+    if n0 < frames[0].0.len() / 4 / 100 || top0 < 0.9 || !shaped {
+        return Ok(());
+    }
+    let later = frames[1..].iter().map(|(f, _)| flatness(f, w).0).fold(1.0f64, f64::min);
+    if later < 0.6 {
+        return Err(format!(
+            "first frame is a flat silhouette ({:.0}% one colour) while the animation is not ({:.0}%): WhatsApp would show it as the sticker",
+            top0 * 100.0,
+            later * 100.0
+        ));
+    }
+    Ok(())
 }
 
 /// The check that matches a pack's kind.
@@ -496,6 +554,44 @@ mod tests {
         let at = bad.windows(4).position(|w| w == b"ANMF").unwrap();
         bad[at + 4..at + 8].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(anim_info(&bad).is_err());
+    }
+
+    /// A flat first frame is only rejected when it is a subject-shaped silhouette and the frames
+    /// after it are real pictures. Built with the core's own encoder.
+    #[test]
+    fn first_frame_silhouette() {
+        use crate::anim_webp::{encode, Clip, Mode, Options};
+        let (w, h) = (512usize, 512usize);
+        let disc = |x: usize, y: usize| (x as i64 - 256).pow(2) + (y as i64 - 256).pow(2) < 200 * 200;
+        let frame = |flat: bool, shape: bool, t: usize| -> Vec<u8> {
+            let mut v = vec![0u8; w * h * 4];
+            for y in 0..h {
+                for x in 0..w {
+                    let i = (y * w + x) * 4;
+                    // Corner marks keep the first frame full size, as the app's encoders do.
+                    let corner = (x < 2 || x >= w - 2) && (y < 2 || y >= h - 2);
+                    if corner {
+                        v[i..i + 4].copy_from_slice(&[255, 255, 255, 6]);
+                    } else if !shape || disc(x, y) {
+                        let c = if flat { [255, 255, 255] } else { [((x * 7 + t * 13) % 256) as u8, ((y * 5) % 256) as u8, ((x ^ y) % 256) as u8] };
+                        v[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                    }
+                }
+            }
+            v
+        };
+        let make = |first_flat: bool, shape: bool| {
+            let fs: Vec<Vec<u8>> = (0..6).map(|t| frame(t == 0 && first_flat, shape, t)).collect();
+            let clip = Clip { w, h, frames: fs.iter().map(|f| f.as_slice()).collect(), ts_ms: (0..6).map(|i| i * 100).collect(), end_ms: 600 };
+            encode(&clip, &Options { mode: Mode::Fps(10.0), ..Default::default() }).unwrap().bytes
+        };
+        let e = check_first_frame_content(&make(true, true)).unwrap_err();
+        assert!(e.contains("flat silhouette"), "{e}");
+        check_first_frame_content(&make(false, true)).unwrap();
+        // A clip opening on a flat full card is a dull but real sticker.
+        check_first_frame_content(&make(true, false)).unwrap();
+        // Not decodable (synthetic structure only): left to the structural checks.
+        check_first_frame_content(&webp_anim(&[(0, 0, 512, 512, 100), (0, 0, 512, 512, 100)], 4000)).unwrap();
     }
 
     #[test]

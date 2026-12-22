@@ -80,3 +80,27 @@ fn picture_fills_the_canvas() {
         validate::check_animated_sticker(&fixture(name)).unwrap();
     }
 }
+
+/// The animated cut-out graph (`CutoutEncode`) run by ffmpeg 7.1 (the phone's major version) on a
+/// testsrc2 proxy chunk with a moving round mask, `-ss 0.41`. Before the fix the picture stream
+/// started one 25 fps slot after the mask stream, so `overlay` emitted the white outline ring
+/// alone as frame 0: a flat white silhouette, which WhatsApp shows as the still sticker.
+#[test]
+fn cutout_white_silhouette_first_frame_is_rejected() {
+    let e = validate::check_animated_sticker(&fixture("real_cutout_white_first.webp")).unwrap_err();
+    assert!(e.contains("first frame is a flat silhouette"), "{e}");
+}
+
+/// Same graph with `fps=25:start_time=0` on the picture: frame 0 is the real picture.
+#[test]
+fn cutout_with_aligned_streams_passes() {
+    validate::check_animated_sticker(&fixture("real_cutout_ok.webp")).unwrap();
+}
+
+/// Ordinary stickers (ffmpeg, phone-made, padded 16:9 and 1:1) keep passing the first-frame check.
+#[test]
+fn plain_first_frames_pass_content_check() {
+    for f in ["real_anim_15fps.webp", "real_anim_fill_16x9.webp", "real_anim_fill_1x1.webp"] {
+        validate::check_first_frame_content(&fixture(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+    }
+}

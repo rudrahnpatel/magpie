@@ -48,6 +48,13 @@ data class Cutout(
  * The content and the outline are always full size (the subject's box fills the canvas); like the
  * plain encoder, [AnimatedSticker.Rung.detail] only softens the picture (down, then back up).
  *
+ * Both streams start at t = 0: `fps=…:start_time=0` on the picture. After `-ss` into the 25 fps
+ * proxy the first picture frame lands up to one frame *after* 0 (e.g. -ss 0.41 → first frame at
+ * 0.01 s, which `fps` rounds to its slot 1), while the mask sequence starts at exactly 0. The
+ * final `overlay` takes the ring as its main input and emits a frame as soon as the ring has one,
+ * so frame 0 used to be the white ring alone: a solid white silhouette as WhatsApp's still
+ * preview and the loop's resting frame. `start_time=0` fills slot 0 with the first picture frame.
+ *
  * No `tmix` on the masks: it stamps the averaged frame with an end frame's time, which put the
  * mask a step behind the picture (a visible background fringe on moving subjects in host tests).
  * Temporal smoothing comes from the Person model's STREAM_MODE and the `framerate` blend.
@@ -107,7 +114,7 @@ object CutoutEncode {
         val k0 = cut.masks.firstIndex(job.startS)
         val pad = "pad=$side:$side:${place[0]}:${place[1]}"
         val graph =
-            "[0:v]fps=$fps,crop=${vpx.width()}:${vpx.height()}:${vpx.left}:${vpx.top},$down,format=rgba[v];" +
+            "[0:v]fps=$fps:start_time=0,crop=${vpx.width()}:${vpx.height()}:${vpx.left}:${vpx.top},$down,format=rgba[v];" +
                 "[1:v]format=gray,framerate=fps=$fps:scene=100," +
                 "crop=${mpx.width()}:${mpx.height()}:${mpx.left}:${mpx.top},scale=$cw:$ch:flags=bicubic," +
                 "lut=y='clip((val-89)*255/77,0,255)',split[ma][mb];" +
