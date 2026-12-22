@@ -301,8 +301,8 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
         }
         Segments(listOf(true to "Animated", false to "Still"), s.animated, vm::setAnimated, enabled = { !s.saving && (!it || v != null) })
-        StickerPreview(s, vm, origin)
         LookTiles(s, vm)
+        StickerPreview(s, vm, origin)
         if (quickAddApplies) CopiesSwitch(fillers, quickAdd, !s.saving) { quickAdd = it }
         DebugPanelIfOn(vm)
     }
