@@ -78,4 +78,10 @@ object PhotoImport {
      */
     fun fillerMarks(count: Int, side: Int = StickerImage.SIDE): List<Pair<Int, Int>> =
         listOf(0 to 0, side - 2 to 0, 0 to side - 2, side - 2 to side - 2).take((count + 1).coerceIn(0, 4))
+
+    /** A copy of the sticker picture [base] with the filler mark at ([x], [y]). */
+    fun marked(base: Bitmap, x: Int, y: Int): Bitmap = base.copy(Bitmap.Config.ARGB_8888, true).also {
+        android.graphics.Canvas(it).drawRect(x.toFloat(), y.toFloat(), x + 2f, y + 2f,
+            android.graphics.Paint().apply { color = android.graphics.Color.argb(6, 255, 255, 255) })
+    }
 }

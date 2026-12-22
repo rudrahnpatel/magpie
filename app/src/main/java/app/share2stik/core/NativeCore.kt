@@ -87,7 +87,15 @@ object Core {
         val title: String?,
         val variantOf: String?,
         val durationMs: Long,
+        val sourceUrl: String?,
+        /** "animated", "still" or "photo"; null on stickers from before it was stored. */
+        val madeAs: String?,
+        /** What reopens it in the editor; null = made before edit projects, or they were cleared. */
+        val project: Project?,
     )
+
+    /** An edit project: the stored source folder's id and the editor settings (EditSettings). */
+    data class Project(val source: String, val settings: JSONObject)
 
     data class Pack(
         val identifier: String,
@@ -103,7 +111,8 @@ object Core {
         val stickers: List<Sticker>,
     )
 
-    data class Status(val count: Int, val variants: Int, val ready: Boolean, val needsMore: Int, val issues: List<String>)
+    /** [free]: how many more real stickers fit (fillers give way to them). */
+    data class Status(val count: Int, val variants: Int, val ready: Boolean, val needsMore: Int, val free: Int, val issues: List<String>)
 
     data class PackEntry(val pack: Pack, val status: Status)
 
@@ -118,6 +127,9 @@ object Core {
             title = o.optStringOrNull("title"),
             variantOf = o.optStringOrNull("variant_of"),
             durationMs = o.optLong("duration_ms"),
+            sourceUrl = o.optStringOrNull("source_url"),
+            madeAs = o.optJSONObject("encode")?.optStringOrNull("kind"),
+            project = o.optJSONObject("project")?.let { Project(it.getString("source"), it.optJSONObject("settings") ?: JSONObject()) },
         )
     }
 
@@ -143,6 +155,7 @@ object Core {
             variants = o.getInt("variant_count"),
             ready = o.getBoolean("ready"),
             needsMore = o.getInt("needs_more"),
+            free = o.getInt("free"),
             issues = List(i.length()) { i.getString(it) },
         )
     }
@@ -206,12 +219,18 @@ object Core {
         val variantImagePaths: List<String>,
         val emojis: List<String> = emptyList(),
         val encode: JSONObject? = null,
+        val project: NewProject? = null,
     )
 
-    data class AddResult(val pack: Pack, val stickerId: String, val variantsAdded: Int, val variantsRemoved: Int, val warnings: List<String>)
+    /** The new sticker's edit project: [sourceDir] is moved into the store, or [sourceId] is one already there. */
+    data class NewProject(val settings: JSONObject, val sourceDir: String? = null, val sourceId: String? = null)
 
-    fun addSticker(root: String, pack: String, s: NewSticker): AddResult {
-        val st = JSONObject()
+    /** [sourceId]: the stored source, for the next sticker saved together with this one. */
+    data class AddResult(
+        val pack: Pack, val stickerId: String, val variantsAdded: Int, val variantsRemoved: Int, val warnings: List<String>, val sourceId: String? = null,
+    )
+
+    private fun stickerJson(s: NewSticker): JSONObject = JSONObject()
             .put("image_path", s.imagePath)
             .put("sound_path", s.soundPath)
             .put("tray_path", s.trayPath ?: JSONObject.NULL)
@@ -221,11 +240,44 @@ object Core {
             .put("variant_image_paths", JSONArray(s.variantImagePaths))
             .put("max_sound_ms", (limits.maxClipS * 1000).toLong())
             .put("encode", s.encode ?: JSONObject.NULL)
-        val o = obj("add_sticker", root(root).put("pack", pack).put("sticker", st))
+            .put("project", s.project?.let { p ->
+                JSONObject().put("settings", p.settings).put("source_dir", p.sourceDir ?: JSONObject.NULL).put("source_id", p.sourceId ?: JSONObject.NULL)
+            } ?: JSONObject.NULL)
+
+    fun addSticker(root: String, pack: String, s: NewSticker): AddResult =
+        parseAdd(obj("add_sticker", root(root).put("pack", pack).put("sticker", stickerJson(s))))
+
+    /**
+     * Puts an edited sticker in the old one's place (same position, new files, fillers remade from
+     * the variant images), or moves it to [target] when its kind changed. All or nothing.
+     */
+    fun replaceSticker(root: String, pack: String, sticker: String, target: String, s: NewSticker): AddResult =
+        parseAdd(obj("replace_sticker", root(root).put("pack", pack).put("sticker", sticker).put("target", target).put("sticker_data", stickerJson(s))))
+
+    fun moveSticker(root: String, pack: String, sticker: String, target: String) {
+        invoke("move_sticker", root(root).put("pack", pack).put("sticker", sticker).put("target", target))
+    }
+
+    fun setEmojis(root: String, pack: String, sticker: String, emojis: List<String>) {
+        invoke("set_emojis", root(root).put("pack", pack).put("sticker", sticker).put("emojis", JSONArray(emojis)))
+    }
+
+    /** The folder of a stored source, or null when it's gone. */
+    fun sourceDir(root: String, source: String): String? = invoke("source_dir", root(root).put("source", source)) as? String
+
+    data class ProjectsUsage(val bytes: Long, val stickers: Int)
+
+    fun projectsUsage(root: String): ProjectsUsage =
+        obj("projects_usage", root(root)).let { ProjectsUsage(it.getLong("bytes"), it.getInt("stickers")) }
+
+    /** Makes every sticker non-editable and deletes the stored sources; returns the bytes freed. */
+    fun clearProjects(root: String): Long = (invoke("clear_projects", root(root)) as Number).toLong()
+
+    private fun parseAdd(o: JSONObject): AddResult {
         val w = o.getJSONArray("warnings")
         return AddResult(
             parsePack(o.getJSONObject("pack")), o.getString("sticker_id"),
-            o.getInt("variants_added"), o.getInt("variants_removed"), List(w.length()) { w.getString(it) },
+            o.getInt("variants_added"), o.getInt("variants_removed"), List(w.length()) { w.getString(it) }, o.optStringOrNull("source_id"),
         )
     }
 

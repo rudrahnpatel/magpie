@@ -23,6 +23,9 @@ object Prefs {
     /** Animated stickers: the Rust encoder (true) or ffmpeg's libwebp_anim. */
     private val _nativeEncoder = MutableStateFlow(true)
     val nativeEncoder: StateFlow<Boolean> = _nativeEncoder
+    /** With Remove background: also save the normal version (the last choice). */
+    private val _saveBoth = MutableStateFlow(false)
+    val saveBoth: StateFlow<Boolean> = _saveBoth
 
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
@@ -31,12 +34,14 @@ object Prefs {
         _forceIpv4.value = sp.getBoolean("force_ipv4", true)
         _motionStop.value = sp.getInt("motion_stop", 0)
         _nativeEncoder.value = sp.getBoolean("native_encoder", true)
+        _saveBoth.value = sp.getBoolean("save_both", false)
     }
 
     fun setDebug(v: Boolean) { sp.edit().putBoolean("debug", v).apply(); _debug.value = v }
     fun setForceIpv4(v: Boolean) { sp.edit().putBoolean("force_ipv4", v).apply(); _forceIpv4.value = v }
     fun setMotionStop(v: Int) { sp.edit().putInt("motion_stop", v).apply(); _motionStop.value = v }
     fun setNativeEncoder(v: Boolean) { sp.edit().putBoolean("native_encoder", v).apply(); _nativeEncoder.value = v }
+    fun setSaveBoth(v: Boolean) { sp.edit().putBoolean("save_both", v).apply(); _saveBoth.value = v }
 
     /** Last successful yt-dlp update check (ms since epoch), 0 = never. */
     var ytDlpCheckedAt: Long
