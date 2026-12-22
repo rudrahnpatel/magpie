@@ -1,0 +1,42 @@
+{
+  "packs": [
+    {
+      "identifier": "pack_a1",
+      "name": "Reels",
+      "publisher": "share2stik",
+      "tray_image_file": "tray.png",
+      "image_data_version": 7,
+      "added_to_whatsapp": true,
+      "animated": true,
+      "created_at": 1797900000000,
+      "stickers": [
+        {
+          "id": "s_one",
+          "image_file": "s_one.webp",
+          "sound_file": "s_one.opus",
+          "emojis": ["🔊"],
+          "accessibility_text": "Sound sticker: One",
+          "title": "One",
+          "source_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+          "variant_of": null,
+          "duration_ms": 4000,
+          "encode": {"kind": "animated", "fps": 20, "detail": 512, "q": 61, "cutout": true, "crop": "Crop(aspect=SQUARE, cx=0.5, cy=0.5, scale=1.0)"},
+          "created_at": 1797900000001
+        },
+        {
+          "id": "v_one",
+          "image_file": "v_one.webp",
+          "sound_file": null,
+          "emojis": ["🔊", "🔁"],
+          "accessibility_text": "Variant 1 of One",
+          "title": "One (variant 1)",
+          "source_url": null,
+          "variant_of": "s_one",
+          "duration_ms": 0,
+          "created_at": 1797900000002
+        }
+      ]
+    }
+  ],
+  "next_pack_number": 4
+}

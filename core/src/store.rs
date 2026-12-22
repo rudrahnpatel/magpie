@@ -6,11 +6,13 @@
 //! packs/<identifier>/tray.png
 //! packs/<identifier>/<sticker id>.webp
 //! packs/<identifier>/<sticker id>.opus
+//! sources/<source id>/...        (edit projects: see edits.rs)
 //! ```
 //! Every change re-reads the JSON, applies the change and writes it back atomically
 //! (temp file + rename) under a process-wide lock, because the WhatsApp ContentProvider reads
 //! from binder threads while the UI writes.
 
+use crate::edits::{self, NewProject, ProjectRef, Txn};
 use crate::validate::{self, STICKERS_MAX, STICKERS_MIN};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -113,6 +115,10 @@ pub struct Sticker {
     /// How the image was made (kind, fps, inner size, quality, bytes), so a re-encode knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encode: Option<serde_json::Value>,
+    /// What reopening the editor needs; None for stickers made before edit projects, or once
+    /// they were cleared. A damaged value reads as None, never as a damaged packs.json.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "edits::lenient_project")]
+    pub project: Option<ProjectRef>,
     pub created_at: u64,
 }
 
@@ -125,6 +131,8 @@ pub struct PackStatus {
     pub ready: bool,
     /// How many more stickers are needed (0 when ready or when other issues block it).
     pub needs_more: usize,
+    /// Real stickers that still fit (each one may push a filler out).
+    pub free: usize,
     pub issues: Vec<String>,
 }
 
@@ -151,6 +159,9 @@ pub struct NewSticker {
     pub max_sound_ms: u64,
     #[serde(default)]
     pub encode: Option<serde_json::Value>,
+    /// Editor settings plus the stored source they belong to.
+    #[serde(default)]
+    pub project: Option<NewProject>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,10 +171,12 @@ pub struct AddResult {
     pub variants_added: usize,
     pub variants_removed: usize,
     pub warnings: Vec<String>,
+    /// The stored source, so the next sticker saved together with this one can share it.
+    pub source_id: Option<String>,
 }
 
 pub struct Store {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -230,7 +243,7 @@ impl Store {
         }
     }
 
-    fn save(&self, d: &StoreData) -> Result<(), String> {
+    pub(crate) fn save(&self, d: &StoreData) -> Result<(), String> {
         fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
         let tmp = self.root.join("packs.json.tmp");
         let bytes = serde_json::to_vec_pretty(d).map_err(|e| e.to_string())?;
@@ -239,11 +252,26 @@ impl Store {
     }
 
     pub(crate) fn edit<T>(&self, f: impl FnOnce(&mut StoreData) -> Result<T, String>) -> Result<T, String> {
+        self.transact(|d, _| f(d))
+    }
+
+    /// One change to the store, all or nothing: files [f] brings in are deleted again when it (or
+    /// writing packs.json) fails, files it retires are deleted only after packs.json is written.
+    pub(crate) fn transact<T>(&self, f: impl FnOnce(&mut StoreData, &mut Txn) -> Result<T, String>) -> Result<T, String> {
         let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut d = self.load()?;
-        let out = f(&mut d)?;
-        self.save(&d)?;
-        Ok(out)
+        let mut txn = Txn::default();
+        match f(&mut d, &mut txn).and_then(|out| self.save(&d).map(|_| out)) {
+            Ok(out) => {
+                txn.commit();
+                self.collect_sources(&d);
+                Ok(out)
+            }
+            Err(e) => {
+                txn.rollback();
+                Err(e)
+            }
+        }
     }
 
     pub fn read(&self) -> Result<StoreData, String> {
@@ -342,142 +370,25 @@ impl Store {
     ///   (real stickers replace fillers, never going below 3);
     /// - adds variants from `variant_image_paths` until the pack has 3 stickers (Quick add).
     pub fn add_sticker(&self, pack_id: &str, s: &NewSticker) -> Result<AddResult, String> {
-        let animated = self
-            .read()?
-            .packs
-            .iter()
-            .find(|p| p.identifier == pack_id)
-            .map(|p| p.animated)
-            .ok_or(format!("no pack {pack_id}"))?;
-        // Check files before taking the lock: reading them can be slow.
-        let image = fs::read(&s.image_path).map_err(|e| format!("cannot read sticker image: {e}"))?;
-        validate::check_new_sticker(&image, animated)?;
-        let has_sound = !s.sound_path.is_empty();
-        let (sound_ms, sound_warning) = if has_sound {
-            let sound = fs::read(&s.sound_path).map_err(|e| format!("cannot read sound: {e}"))?;
-            let info = validate::check_opus(&sound, s.max_sound_ms)?;
-            (info.duration_ms, info.warning)
-        } else {
-            (0, None)
-        };
-        let mut warnings: Vec<String> = sound_warning.into_iter().collect();
-        let emojis = if s.emojis.is_empty() { vec![DEFAULT_EMOJI.to_string()] } else { s.emojis.clone() };
-        validate::check_emojis(&emojis)?;
-        let mut variant_images = Vec::new();
-        for p in &s.variant_image_paths {
-            match fs::read(p).map_err(|e| e.to_string()).and_then(|b| validate::check_new_sticker(&b, animated)) {
-                Ok(()) => variant_images.push(p.clone()),
-                Err(e) => warnings.push(format!("skipped a variant image: {e}")),
-            }
-        }
-        let tray_ok = match &s.tray_path {
-            Some(t) => fs::read(t).map_err(|e| e.to_string()).and_then(|b| validate::check_tray_png(&b).map(|_| ())).is_ok(),
-            None => false,
-        };
-        let title = s.title.as_ref().map(|t| t.chars().take(80).collect::<String>());
-        let a11y = title.as_ref().map(|t| format!("Sound sticker: {t}").chars().take(validate::A11Y_MAX_CHARS).collect());
-
-        self.edit(|d| {
-            let dir = self.pack_dir(pack_id);
+        let checked = self.check_new(pack_id, s)?;
+        self.transact(|d, txn| {
+            let mut warnings = checked.warnings.clone();
+            let project = self.take_project(s.project.as_ref(), txn, &mut warnings);
             let pack = find_mut(d, pack_id)?;
-            if pack.animated != animated {
-                return Err("the pack's kind changed meanwhile; try again".into());
-            }
-            if pack.stickers.len() >= STICKERS_MAX && !pack.stickers.iter().any(|x| x.variant_of.is_some()) {
-                return Err(format!("this pack is full ({STICKERS_MAX} stickers); pick or create another pack"));
-            }
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let id = new_id("s_");
-            let image_file = format!("{id}.webp");
-            let sound_file = format!("{id}.opus");
-            validate::check_file_name(&image_file, ".webp")?;
-            validate::check_file_name(&sound_file, ".opus")?;
-            move_file(Path::new(&s.image_path), &dir.join(&image_file)).map_err(|e| format!("cannot store sticker: {e}"))?;
-            if has_sound {
-                move_file(Path::new(&s.sound_path), &dir.join(&sound_file)).map_err(|e| format!("cannot store sound: {e}"))?;
-            }
-            if tray_ok && !pack.tray_image_file.as_ref().is_some_and(|t| dir.join(t).exists()) {
-                if move_file(Path::new(s.tray_path.as_ref().unwrap()), &dir.join(TRAY_FILE)).is_ok() {
-                    pack.tray_image_file = Some(TRAY_FILE.into());
-                }
-            }
-            let created = now_ms();
-            pack.stickers.push(Sticker {
-                id: id.clone(),
-                image_file,
-                sound_file: has_sound.then(|| sound_file.clone()),
-                emojis: emojis.clone(),
-                accessibility_text: a11y.clone(),
-                title: title.clone(),
-                source_url: s.source_url.clone(),
-                variant_of: None,
-                duration_ms: sound_ms,
-                encode: s.encode.clone(),
-                created_at: created,
-            });
-
-            // A real sticker replaces one filler, keeping at least 3.
-            let mut removed = 0;
-            if pack.stickers.len() > STICKERS_MIN || pack.stickers.len() > STICKERS_MAX {
-                if let Some(pos) = pack.stickers.iter().position(|x| x.variant_of.is_some()) {
-                    let v = pack.stickers.remove(pos);
-                    remove_sticker_files(&dir, &v);
-                    removed = 1;
-                }
-            }
-
-            // Quick add: fill up to 3 with variants of the new sticker.
-            let mut added = 0;
-            for (i, img) in variant_images.iter().enumerate() {
-                if pack.stickers.len() >= STICKERS_MIN {
-                    break;
-                }
-                let vid = new_id("v_");
-                let vimg = format!("{vid}.webp");
-                let vsnd = format!("{vid}.opus");
-                if move_file(Path::new(img), &dir.join(&vimg)).is_err() {
-                    continue;
-                }
-                // Distinct sound file per sticker, as a precaution: one file per sticker is what the official sample does.
-                if has_sound && fs::copy(dir.join(&sound_file), dir.join(&vsnd)).is_err() {
-                    fs::remove_file(dir.join(&vimg)).ok();
-                    continue;
-                }
-                let mut vemojis = emojis.clone();
-                if vemojis.len() < validate::EMOJI_MAX && !vemojis.iter().any(|e| e == "🔁") {
-                    vemojis.push("🔁".into());
-                }
-                pack.stickers.push(Sticker {
-                    id: vid,
-                    image_file: vimg,
-                    sound_file: has_sound.then_some(vsnd),
-                    emojis: vemojis,
-                    accessibility_text: Some(
-                        format!("Variant {} of {}", i + 1, title.as_deref().unwrap_or("a sound sticker"))
-                            .chars()
-                            .take(validate::A11Y_MAX_CHARS)
-                            .collect(),
-                    ),
-                    title: title.as_ref().map(|t| format!("{t} (variant {})", i + 1)),
-                    source_url: s.source_url.clone(),
-                    variant_of: Some(id.clone()),
-                    duration_ms: sound_ms,
-                    encode: s.encode.clone(),
-                    created_at: created,
-                });
-                added += 1;
-            }
-            // Clean leftovers we didn't use.
-            for img in variant_images.iter().skip(added) {
-                fs::remove_file(img).ok();
-            }
-            pack.image_data_version += 1;
-            Ok(AddResult { pack: pack.clone(), sticker_id: id, variants_added: added, variants_removed: removed, warnings: warnings.clone() })
+            let ins = self.insert_new(pack, s, &checked, project.clone(), None, txn)?;
+            Ok(AddResult {
+                pack: pack.clone(),
+                sticker_id: ins.id,
+                variants_added: ins.added,
+                variants_removed: ins.removed,
+                warnings,
+                source_id: project.map(|p| p.source),
+            })
         })
     }
 
     pub fn delete_sticker(&self, pack_id: &str, sticker_id: &str) -> Result<Pack, String> {
-        self.edit(|d| {
+        self.transact(|d, txn| {
             let dir = self.pack_dir(pack_id);
             let pack = find_mut(d, pack_id)?;
             let pos = pack.stickers.iter().position(|x| x.id == sticker_id).ok_or("no such sticker")?;
@@ -489,7 +400,7 @@ impl Store {
                 ));
             }
             let s = pack.stickers.remove(pos);
-            remove_sticker_files(&dir, &s);
+            txn.retire(&dir, &s);
             pack.image_data_version += 1;
             Ok(pack.clone())
         })
@@ -555,6 +466,7 @@ impl Store {
             variant_count: p.stickers.iter().filter(|s| s.variant_of.is_some()).count(),
             ready: needs_more == 0 && issues.is_empty(),
             needs_more,
+            free: edits::room(p),
             issues,
         }
     }
@@ -572,15 +484,8 @@ impl Store {
     }
 }
 
-fn find_mut<'a>(d: &'a mut StoreData, id: &str) -> Result<&'a mut Pack, String> {
+pub(crate) fn find_mut<'a>(d: &'a mut StoreData, id: &str) -> Result<&'a mut Pack, String> {
     d.packs.iter_mut().find(|p| p.identifier == id).ok_or(format!("no pack {id}"))
-}
-
-fn remove_sticker_files(dir: &Path, s: &Sticker) {
-    fs::remove_file(dir.join(&s.image_file)).ok();
-    if let Some(snd) = &s.sound_file {
-        fs::remove_file(dir.join(snd)).ok();
-    }
 }
 
 #[cfg(test)]
@@ -618,6 +523,7 @@ mod tests {
             variant_image_paths: (0..variants).map(|v| w(format!("var{n}_{v}.webp"), webp_vp8x(512, 512, false, 2500 + v))).collect(),
             max_sound_ms: 10_000,
             encode: None,
+            project: None,
         }
     }
 
@@ -831,6 +737,7 @@ mod hardening_tests {
             variant_image_paths: vec![],
             max_sound_ms: 10_000,
             encode: None,
+            project: None,
         }
     }
 

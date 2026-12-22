@@ -6,6 +6,7 @@
 
 pub mod anim_webp;
 pub mod clip;
+pub mod edits;
 pub mod links;
 pub mod pack_file;
 pub mod photo_post;
@@ -146,6 +147,27 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                     let s: store::NewSticker = arg(args, "sticker")?;
                     to_value(st.add_sticker(&arg::<String>(args, "pack")?, &s)?)
                 }
+                "replace_sticker" => {
+                    let s: store::NewSticker = arg(args, "sticker_data")?;
+                    let pack: String = arg(args, "pack")?;
+                    let target = opt::<String>(args, "target")?.unwrap_or_else(|| pack.clone());
+                    to_value(st.replace_sticker(&pack, &arg::<String>(args, "sticker")?, &target, &s)?)
+                }
+                "move_sticker" => to_value(st.move_sticker(
+                    &arg::<String>(args, "pack")?,
+                    &arg::<String>(args, "sticker")?,
+                    &arg::<String>(args, "target")?,
+                )?),
+                "set_emojis" => to_value(st.set_emojis(
+                    &arg::<String>(args, "pack")?,
+                    &arg::<String>(args, "sticker")?,
+                    &arg::<Vec<String>>(args, "emojis")?,
+                )?),
+                "source_dir" => to_value(
+                    st.source_dir(&arg::<String>(args, "source")?).map(|p| p.to_string_lossy().into_owned()),
+                ),
+                "projects_usage" => to_value(st.projects_usage()?),
+                "clear_projects" => to_value(st.clear_projects()?),
                 "delete_sticker" => to_value(st.delete_sticker(&arg::<String>(args, "pack")?, &arg::<String>(args, "sticker")?)?),
                 "pack_status" => to_value(st.status(&arg::<String>(args, "pack")?)?),
                 "asset_path" => to_value(
