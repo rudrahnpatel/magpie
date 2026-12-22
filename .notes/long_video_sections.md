@@ -15,7 +15,8 @@ video for a 5-second sticker. Now:
    - **Mark start here** / **Mark end here** at the playhead, or typed `mm:ss` / `h:mm:ss`
      (`1m23s` and plain seconds work too); End defaults to Start + 10 s, the window is 1–60 s;
    - Start is prefilled from the link's own timestamp (YouTube `t=`, `start=`, `#t=1m23s`),
-     parsed in the Rust core; "Try again" after a failure reopens it on the last window;
+     parsed in the Rust core; "Try again" after a failure reopens it on the last window. With
+     neither, YouTube's most replayed part ([youtube_replay_graph.md](youtube_replay_graph.md));
    - if the stream can't play (no muxed HTTP format, 403, expired, nothing after 20 s), the
      thumbnail is shown and the picker says so; the typed times still work;
    - **Download whole video anyway** as a small text button. Live streams get a note and Close.

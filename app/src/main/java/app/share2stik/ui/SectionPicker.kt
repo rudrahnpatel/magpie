@@ -101,6 +101,8 @@ class SectionRequest(
     val linkStartS: Double?,
     /** The window picked last time for this link ("Try again"). */
     val last: Sections.Choice.Window?,
+    /** Open on the most replayed part when neither of those is there. */
+    val suggest: Boolean,
     private val deferred: CompletableDeferred<Sections.Choice>,
 ) {
     fun answer(c: Sections.Choice) {
@@ -116,9 +118,9 @@ class SectionPickerHost {
     private val _request = MutableStateFlow<SectionRequest?>(null)
     val request: StateFlow<SectionRequest?> = _request
 
-    suspend fun ask(url: String, probe: SectionCore.Probe, linkStartS: Double?): Sections.Choice {
+    suspend fun ask(url: String, probe: SectionCore.Probe, linkStartS: Double?, suggest: Boolean): Sections.Choice {
         val d = CompletableDeferred<Sections.Choice>()
-        _request.value = SectionRequest(url, probe, linkStartS, Sections.lastWindow(url), d)
+        _request.value = SectionRequest(url, probe, linkStartS, Sections.lastWindow(url), suggest, d)
         try {
             return d.await()
         } finally {
@@ -176,10 +178,11 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
     var playerDuration by remember { mutableStateOf<Double?>(null) }
     val duration = probe.duration ?: playerDuration
 
-    // Start where the link points, else where the user was last time, else at 0.
+    // Start where the user was last time, else where the link points, else on the most replayed part, else at 0.
+    val replay = probe.replay
     val first = remember(req) {
-        val s = req.last?.start ?: req.linkStartS ?: 0.0
-        SectionCore.plan(s, req.last?.end, probe.duration)
+        val w = firstWindow(req)
+        SectionCore.plan(w.first, w.second, probe.duration)
     }
     var start by remember(req) { mutableDoubleStateOf(first.start) }
     var end by remember(req) { mutableDoubleStateOf(first.end) }
@@ -324,6 +327,7 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                     }
                     val max = (duration ?: (position + 60.0)).toFloat().coerceAtLeast(1f)
                     Column {
+                        replay?.let { ReplayTimeline(it, max.toDouble(), replayTrack) }
                         Slider(
                             value = position.toFloat().coerceIn(0f, max),
                             onValueChange = { v ->
@@ -332,7 +336,7 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                             },
                             valueRange = 0f..max,
                         )
-                        WindowStrip(start, end, max.toDouble(), Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(6.dp))
+                        WindowStrip(start, end, max.toDouble(), Modifier.fillMaxWidth().padding(horizontal = if (replay != null) TRACK_INSET else 10.dp).height(6.dp))
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilledTonalButton(onClick = {
@@ -344,6 +348,19 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
                             val e = position
                             if (e <= start) setWindow((e - limits.defaultWindowS).coerceAtLeast(0.0), e) else setWindow(start, e)
                         }, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) { Text("Mark end here", maxLines = 1) }
+                    }
+                }
+
+                if (replay != null) {
+                    // Without a preview there's no scrub bar to draw it over: the graph on its own.
+                    if (player == null || state != PreviewState.Ready) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val total = duration ?: replay.end
+                        ReplayTimeline(replay, total, replayTrack)
+                        WindowStrip(start, end, total, Modifier.fillMaxWidth().padding(horizontal = TRACK_INSET).height(6.dp))
+                    }
+                    ReplayChips(replay, start, end, limits.defaultWindowS) { p ->
+                        setWindow(p.window.start, p.window.end)
+                        player?.takeIf { state == PreviewState.Ready }?.seekTo((start * 1000).toLong())
                     }
                 }
 
@@ -423,6 +440,18 @@ fun SectionPickerScreen(req: SectionRequest, log: JobLog?, onClose: () -> Unit) 
             Spacer(Modifier.height(8.dp))
         }
     }
+}
+
+/** Half the slider's 4 dp thumb: where its track begins and ends, so the graph lines up with it. */
+private val TRACK_INSET = 2.dp
+private val replayTrack = Modifier.fillMaxWidth().padding(horizontal = TRACK_INSET).height(36.dp)
+
+/** Where the picker opens: the last window ("Try again") > the link's time > the best peak > 0. End null = the default length. */
+internal fun firstWindow(req: SectionRequest): Pair<Double, Double?> {
+    req.last?.let { return it.start to it.end }
+    req.linkStartS?.let { return it to null }
+    val peak = req.probe.replay?.peaks?.firstOrNull()?.takeIf { req.suggest }
+    return if (peak != null) peak.window.start to peak.window.end else 0.0 to null
 }
 
 /** The marked window on the video's timeline, drawn under the scrub bar. */

@@ -46,6 +46,8 @@ pub struct Probe {
     pub preview: Option<Preview>,
     /// True when the video should go through the section picker.
     pub long: bool,
+    /// YouTube's "most replayed" graph, when the site has one.
+    pub replay: Option<crate::replay::Graph>,
 }
 
 /// The window to download, all in seconds of the original video.
@@ -124,6 +126,7 @@ pub fn probe(v: &Value) -> Probe {
         formats: if is_playlist { 0 } else { formats.len() },
         preview: pick_preview(formats),
         long: needs_picker(duration, is_live),
+        replay: v.get("heatmap").filter(|_| !is_live).and_then(|h| crate::replay::parse(h, duration)),
     }
 }
 

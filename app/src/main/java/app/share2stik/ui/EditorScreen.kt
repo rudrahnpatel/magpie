@@ -392,7 +392,9 @@ private fun ReadyEditor(s: Editor.Ready, vm: MainViewModel) {
             onChange = { a, b, h -> vm.adjust(a, b, h) },
             strip = strip,
             onWindow = { ws, span -> vm.loadFilmstrip(ws, span, 8) },
+            replay = s.replay?.graph,
         )
+        s.replay?.let { ReplayRow(it, s.range, onNext = vm::nextPeak) }
 
         // Sticker: kind, live preview, motion / frame
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {

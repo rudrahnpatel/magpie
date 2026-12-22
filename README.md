@@ -18,7 +18,9 @@ looping **animated sticker** with the clip's sound (or a still one).
      white outline) go around the picture itself;
    - a **filmstrip** timeline with a thin waveform under it and draggable start/end; "Play clip"
      loops the selection with sound. The selection opens on the loudest 5 seconds and can stretch
-     to **10 seconds** (WhatsApp's limit for sticker sounds from sticker apps).
+     to **10 seconds** (WhatsApp's limit for sticker sounds from sticker apps);
+   - for YouTube videos that have one, the **most replayed** graph over the timeline: see
+     [Most replayed parts](#most-replayed-parts).
 3. **Animated** (default) or **Still**:
    - *Animated*: the selected clip as a looping animated WebP. The crop always **fills** the
      sticker (1:1 is 512×512, 16:9 is 512×288). WhatsApp caps animated stickers at 500 KB, so a
@@ -87,6 +89,24 @@ fills the chosen pack up to 30 and continues in "name 2" (a new pack is named af
 yt-dlp doesn't expose a photo post's song when logged out, so the song is something you add (or type
 a song name in the Link field). Video slides in a carousel are skipped. Details in
 [`.notes/instagram_photo_posts.md`](.notes/instagram_photo_posts.md).
+
+## Most replayed parts
+
+YouTube knows which parts of a video people go back to, and gives that graph for many videos (not
+all, whatever their views). When it's there:
+
+- the editor draws it over the timeline and opens with the clip on the best peak. **Next peak** goes
+  through the others (at most 5) and keeps the clip's length. Only that button moves the clip;
+- in **Pick a part** (videos over 2 minutes) it runs over the whole timeline, a part around the best
+  peak is marked already, and the peaks are chips with their time;
+- the start and the end of a video don't count: everyone watches the first seconds and Shorts loop.
+  If nothing stands out, no part is suggested;
+- YouTube's graph has about 100 points, so in a 30-minute video one covers 18 s. The app says
+  "approximate" when a point is longer than the clip.
+
+A link with a time (`t=83`) opens at that time instead, in the editor too, and a sticker you edit again keeps
+its own clip. Without a graph, and for other sites, nothing of this shows. Details in
+[`.notes/youtube_replay_graph.md`](.notes/youtube_replay_graph.md).
 
 ## Long videos
 
@@ -248,7 +268,7 @@ updates* shows the installed version and has **Check now**.
 
 ## How it's built
 
-- `core/` — Rust: link parsing, clip rules (10 s max, 5 s default), waveform peaks, the sticker
+- `core/` — Rust: link parsing, clip rules (10 s max, 5 s default), waveform peaks, most-replayed peaks, the sticker
   pack store and checks of every file against WhatsApp's limits. One JNI call
   (`NativeCore.call(method, json)`).
 - `app/` — Kotlin + Jetpack Compose (Material 3, dark): share target, screens, the WhatsApp

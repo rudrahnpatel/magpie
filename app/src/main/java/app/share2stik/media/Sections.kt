@@ -2,6 +2,7 @@ package app.share2stik.media
 
 import android.content.Context
 import android.os.SystemClock
+import app.share2stik.core.Replay
 import app.share2stik.core.SectionCore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
@@ -70,15 +71,18 @@ object Sections {
                     DlOptions(extra = listOf("--match-filter", matchFilter(platform)), probeFile = probeFile),
                 )
             }
+            // The same run already wrote the info JSON: the graph costs no request, only this read.
+            val replay = if (platform == "youtube") replayOf(probeFile, log) else null
             probeFile.delete()
-            return media
+            return media.copy(replay = replay)
         } catch (e: LongVideoException) {
             log.mark("resolve", SystemClock.elapsedRealtime() - t0)
         }
         val probe = withContext(Dispatchers.IO) { runCatching { SectionCore.probe(probeFile) } }.getOrElse {
             log.add("section!", "can't read yt-dlp's info JSON (${it.message}): downloading the whole video")
             return whole(ctx, url, platform, jobDir, log, null, onProgress)
-        }
+        }.let { if (platform == "youtube") it else it.copy(replay = null) }
+        probe.replay?.let { log.add("replay", describe(it)) }
         log.add(
             "section",
             "long video: duration ${probe.duration?.let { clock(it) } ?: "unknown"}, live ${probe.isLive}, ${probe.formats} formats, " +
@@ -92,7 +96,7 @@ object Sections {
         return when (choice) {
             Choice.Whole -> {
                 log.add("section", "user chose the whole video")
-                whole(ctx, url, platform, jobDir, log, probeFile, onProgress)
+                whole(ctx, url, platform, jobDir, log, probeFile, onProgress).copy(replay = probe.replay)
             }
             is Choice.Window -> {
                 synchronized(lastWindow) { lastWindow[url] = choice }
@@ -125,10 +129,22 @@ object Sections {
                 media.copy(
                     title = probe.title ?: media.title,
                     section = SectionInfo(plan.start, plan.end, plan.dlStart, plan.dlEnd, probe.duration),
+                    replay = probe.replay,
                 )
             }
         }
     }
+
+    /** The "most replayed" graph in yt-dlp's info JSON; null when there is none or it can't be read. */
+    private suspend fun replayOf(probeFile: File, log: JobLog): Replay? = withContext(Dispatchers.IO) {
+        val t0 = SystemClock.elapsedRealtime()
+        runCatching { SectionCore.probe(probeFile).replay }
+            .onFailure { log.add("replay!", "can't read the info JSON: ${it.message}") }.getOrNull()
+            .also { log.add("replay", (it?.let(::describe) ?: "no most-replayed graph") + " · read in ${SystemClock.elapsedRealtime() - t0} ms") }
+    }
+
+    private fun describe(r: Replay) = "most-replayed graph, ${num(r.step)} s per point, peaks at " +
+        (r.peaks.joinToString { clock(it.mid) }.ifEmpty { "none" })
 
     private suspend fun whole(
         ctx: Context, url: String, platform: String?, jobDir: File, log: JobLog, probeFile: File?, onProgress: (DlProgress) -> Unit,

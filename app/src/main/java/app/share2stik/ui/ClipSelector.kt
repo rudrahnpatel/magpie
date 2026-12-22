@@ -25,12 +25,15 @@ import kotlin.math.ceil
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.share2stik.core.Core
+import app.share2stik.core.Replay
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -53,6 +56,8 @@ fun ClipSelector(
     modifier: Modifier = Modifier,
     strip: Filmstrip? = null,
     onWindow: (startS: Double, spanS: Double) -> Unit = { _, _ -> },
+    /** YouTube's "most replayed" graph, drawn over both timelines in the same scale as the waveform. */
+    replay: Replay? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val long = duration > WINDOW_S
@@ -170,6 +175,15 @@ fun ClipSelector(
             val dim = colors.background.copy(alpha = 0.62f)
             if (sx > 0) drawRect(dim, Offset.Zero, Size(sx, stripH))
             if (ex < w) drawRect(dim, Offset(ex, 0f), Size(w - ex, stripH))
+            if (replay != null) {
+                // Darkens the thumbnails under it first, or the line gets lost in a bright picture.
+                val gh = stripH * 0.5f
+                drawRect(
+                    Brush.verticalGradient(listOf(Color.Transparent, colors.background.copy(alpha = 0.6f)), stripH - gh, stripH),
+                    Offset(0f, stripH - gh), Size(w, gh),
+                )
+                drawReplay(replay, windowStart, span, stripH - 3f, gh, colors.onSurface)
+            }
             drawRect(colors.primary, Offset(sx, 0f), Size(ex - sx, 3f))
             drawRect(colors.primary, Offset(sx, stripH - 3f), Size(ex - sx, 3f))
             for (x in listOf(sx, ex)) {
@@ -211,6 +225,7 @@ fun ClipSelector(
                     val bh = max(1f, pk * (h - 4f))
                     drawRect(colors.outline.copy(alpha = 0.6f), Offset(b * w / bars, (h - bh) / 2), Size(max(1f, w / bars - 1f), bh))
                 }
+                if (replay != null) drawReplay(replay, 0.0, duration, h, h, colors.onSurface)
                 val wx0 = (windowStart / duration * w).toFloat()
                 val wx1 = ((windowStart + span) / duration * w).toFloat()
                 drawRoundRect(colors.onSurface.copy(alpha = 0.10f), Offset(wx0, 0f), Size(wx1 - wx0, h), CornerRadius(6f))

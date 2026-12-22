@@ -23,6 +23,8 @@ object SectionCore {
         val formats: Int,
         val preview: Preview?,
         val long: Boolean,
+        /** YouTube's "most replayed" graph over the whole video, when there is one. */
+        val replay: Replay? = null,
     )
 
     /** All in seconds of the original video; [offset] = where [start] sits in the downloaded file. */
@@ -49,6 +51,7 @@ object SectionCore {
             o.optInt("formats"),
             preview,
             o.optBoolean("long", true),
+            o.optJSONObject("replay")?.let(Replay::of),
         )
     }
 
