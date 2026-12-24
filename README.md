@@ -78,6 +78,12 @@ looping **animated sticker** with the clip's sound (or a still one).
    moves while its sound plays), the pencil to edit it, hold for more (emoji, move to another pack,
    delete). Tap a pack's name to open it: all its stickers, sharing as a file, name and publisher,
    delete.
+8. **Move stickers between packs** (home, once there are two packs of one kind): tick two or more packs, then hold a
+   sticker and drag it to another place or another pack. Two packs stand side by side, three or more lie
+   under each other and each scrolls to the right; near an edge the lists scroll by themselves. While you
+   arrange, a pack may hold more than 30, so two full packs can swap stickers. The **+** at the top
+   brings in another pack, or makes a new one. Nothing changes until **Save**, and then all of it at once.
+   A pack's icon is its first sticker. Packs that are in WhatsApp need *Update in WhatsApp* afterwards.
 
 ## Editing a sticker
 

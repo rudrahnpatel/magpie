@@ -168,6 +168,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
                     &arg::<String>(args, "sticker")?,
                     &arg::<String>(args, "target")?,
                 )?),
+                "arrange_packs" => to_value(st.arrange(&arg::<Vec<edits::Arranged>>(args, "packs")?)?),
                 "set_emojis" => to_value(st.set_emojis_all(
                     &arg::<String>(args, "pack")?,
                     &arg::<Vec<String>>(args, "stickers")?,

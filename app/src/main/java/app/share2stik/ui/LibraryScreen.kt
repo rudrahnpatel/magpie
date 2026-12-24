@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SmartDisplay
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -69,7 +70,9 @@ import app.share2stik.core.Core
 /** Home: every pack as a shelf of its stickers, and the ways to make a new one at the bottom. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onOpenPack: (String) -> Unit, onPhoto: (Uri) -> Unit, onEditPhoto: (EditTarget) -> Unit) {
+fun LibraryScreen(
+    vm: MainViewModel, onSettings: () -> Unit, onOpenPack: (String) -> Unit, onArrange: (List<String>) -> Unit, onPhoto: (Uri) -> Unit, onEditPhoto: (EditTarget) -> Unit,
+) {
     val packs by vm.packs.collectAsStateWithLifecycle()
     val snack = rememberMessages(vm)
     val addToWhatsApp = rememberAddToWhatsApp(vm)
@@ -94,7 +97,7 @@ fun LibraryScreen(vm: MainViewModel, onSettings: () -> Unit, onOpenPack: (String
     ) { pad ->
         if (packs.isEmpty()) EmptyLibrary(Modifier.padding(pad))
         else LazyColumn(Modifier.fillMaxSize().padding(pad), contentPadding = PaddingValues(bottom = 4.dp)) {
-            item(key = "head") { PacksHead(vm) }
+            item(key = "head") { PacksHead(vm, packs) { player.stop(); onArrange(it) } }
             items(packs, key = { it.pack.identifier }) { e ->
                 Shelf(
                     e, vm, player, actions, onOpen = { player.stop(); onOpenPack(e.pack.identifier) },
@@ -119,12 +122,17 @@ fun rememberMessages(vm: MainViewModel): SnackbarHostState {
 fun MagpieMark(size: Dp, modifier: Modifier = Modifier) = Image(painterResource(R.drawable.magpie_mark), null, modifier.size(size))
 
 @Composable
-private fun PacksHead(vm: MainViewModel) {
+private fun PacksHead(vm: MainViewModel, packs: List<Core.PackEntry>, onArrange: (List<String>) -> Unit) {
     var asking by rememberSaveable { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = Magpie.Edge).padding(bottom = 10.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(Magpie.Gap), Alignment.CenterVertically) {
-        SideButton("New pack", { asking = true }, Modifier.weight(1f).fillMaxHeight(), icon = Icons.Outlined.Add)
-        ImportPackButton(Modifier.weight(1f).fillMaxHeight())
+    var arranging by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = Magpie.Edge).padding(bottom = 10.dp), Arrangement.spacedBy(Magpie.Gap)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(Magpie.Gap), Alignment.CenterVertically) {
+            SideButton("New pack", { asking = true }, Modifier.weight(1f).fillMaxHeight(), icon = Icons.Outlined.Add)
+            ImportPackButton(Modifier.weight(1f).fillMaxHeight())
+        }
+        if (Arrange.possible(packs)) SideButton("Move stickers between packs", { arranging = true }, Modifier.fillMaxWidth(), icon = Icons.Outlined.SwapHoriz)
     }
+    if (arranging) ArrangeSheet(packs, onClose = { arranging = false }) { arranging = false; onArrange(it) }
     if (asking) NewPackDialog(onClose = { asking = false }) { name, animated -> asking = false; vm.createPack(name.trim().ifEmpty { null }, animated) }
 }
 
@@ -208,11 +216,16 @@ internal fun SendButton(again: Boolean, onSend: () -> Unit, modifier: Modifier =
 /** Wing blue's only job. */
 @Composable
 internal fun InWhatsApp() {
-    val c = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Check, null, Modifier.size(16.dp).background(c.tertiaryContainer, CircleShape).padding(2.dp), tint = c.onTertiaryContainer)
-        Text("In WhatsApp", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = c.tertiary, maxLines = 1)
+        WhatsAppTick(null)
+        Text("In WhatsApp", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, maxLines = 1)
     }
+}
+
+/** The mark of [InWhatsApp]; [label] says so where the words have no room. */
+@Composable
+internal fun WhatsAppTick(label: String?) = with(MaterialTheme.colorScheme) {
+    Icon(Icons.Outlined.Check, label, Modifier.size(16.dp).background(tertiaryContainer, CircleShape).padding(2.dp), tint = onTertiaryContainer)
 }
 
 /** No stickers yet: how the first one is made. The buttons for it are the same dock as always. */

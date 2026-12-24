@@ -13,3 +13,4 @@
 - [youtube_replay_graph.md](youtube_replay_graph.md) — YouTube's "most replayed" graph in the editor and the section picker: read from the info JSON the download already writes, peak picking that ignores both ends, opening order (stored > marked > link time > peak > loudest)
 - [magpie_brand_and_ui.md](magpie_brand_and_ui.md) — the Magpie look (colour, type and shape tokens) and the reworked screens: home shelves + create row, pack page, one frame for the editors, grouped Settings; the PC screenshot tool
 - [text_silent_photos_two_steps.md](text_silent_photos_two_steps.md) — movable text layers on stickers, Remove background for photos, photo stickers without a sound, and the video editor in two steps (nothing is encoded until Next)
+- [arranging_packs.md](arranging_packs.md) — drag stickers within and between two or more packs (side by side, or as rows), a draft saved in one step by `Store::arrange`, what happens to copies, icons and WhatsApp's limits

@@ -13,7 +13,7 @@ use crate::store::{find_mut, move_file, new_id, now_ms, NewSticker, AddResult, P
 use crate::validate::{self, STICKERS_MAX, STICKERS_MIN};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +36,17 @@ pub struct NewProject {
     pub source_id: Option<String>,
     #[serde(default)]
     pub settings: Value,
+}
+
+/// One pack's new content; see [`Store::arrange`].
+#[derive(Debug, Clone, Deserialize)]
+pub struct Arranged {
+    pub pack: String,
+    /// Its real stickers' ids in their new order.
+    pub stickers: Vec<String>,
+    /// Icon made from its new first sticker (96x96 PNG), when that changed.
+    #[serde(default)]
+    pub tray_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -468,16 +479,7 @@ impl Store {
                 if i > 0 && pack.stickers.len() >= STICKERS_MIN {
                     break;
                 }
-                let base = new_id(if i == 0 { "s_" } else { "v_" });
-                let copy = |name: &str, ext: &str, txn: &mut Txn| -> Result<String, String> {
-                    validate::check_file_name(name, ext)?;
-                    let n = format!("{base}{ext}");
-                    txn.copy(&from.join(name), to.join(&n)).map_err(|e| format!("cannot move sticker: {e}"))?;
-                    Ok(n)
-                };
-                let image_file = copy(&s.image_file, ".webp", txn)?;
-                let sound_file = s.sound_file.as_deref().map(|f| copy(f, ".opus", txn)).transpose()?;
-                pack.stickers.push(Sticker { image_file, sound_file, ..s });
+                pack.stickers.push(copy_over(s, &from, &to, txn)?);
                 if i == 0 {
                     evict_filler(pack, &to, txn);
                 }
@@ -497,6 +499,98 @@ impl Store {
             }
             Ok(pack.clone())
         })
+    }
+
+    /// Puts the real stickers of several packs of one kind in a new order, across the packs too: all
+    /// of it or, on any error, nothing. [order] names each pack with every real sticker it ends up
+    /// with; together that must be exactly what these packs hold now, so a change made from an old
+    /// view of them fails instead of losing a sticker. Fillers follow the sticker they copy, only as
+    /// far as its pack needs them to reach 3. A pack that stays as it is isn't touched.
+    pub fn arrange(&self, order: &[Arranged]) -> Result<Vec<Pack>, String> {
+        self.transact(|d, txn| {
+            let stale = || "these packs changed meanwhile; look at them again and rearrange".to_string();
+            let mut were: Vec<Pack> = Vec::with_capacity(order.len());
+            for a in order {
+                if were.iter().any(|p| p.identifier == a.pack) {
+                    return Err("a pack is listed twice".into());
+                }
+                were.push(find_mut(d, &a.pack)?.clone());
+            }
+            if were.windows(2).any(|w| w[0].animated != w[1].animated) {
+                return Err("WhatsApp packs are all-animated or all-still; pick packs of the same kind".into());
+            }
+            // Every real sticker with the pack it is in now; what's left in here at the end was forgotten.
+            let mut pool: HashMap<&str, (usize, &Sticker)> = HashMap::new();
+            for (i, p) in were.iter().enumerate() {
+                pool.extend(real(p).map(|s| (s.id.as_str(), (i, s))));
+            }
+            let mut wanted: Vec<Vec<(usize, &Sticker)>> = Vec::with_capacity(order.len());
+            for a in order {
+                wanted.push(a.stickers.iter().map(|id| pool.remove(id.as_str()).ok_or_else(stale)).collect::<Result<_, _>>()?);
+            }
+            if !pool.is_empty() {
+                return Err(stale());
+            }
+
+            for (i, (a, mains)) in order.iter().zip(&wanted).enumerate() {
+                let was = &were[i];
+                if real(was).map(|s| &s.id).eq(&a.stickers) {
+                    continue;
+                }
+                if mains.len() > STICKERS_MAX {
+                    return Err(format!("\"{}\" would have {} stickers; WhatsApp allows {STICKERS_MAX}", was.name, mains.len()));
+                }
+                let same = mains.len() == real(was).count() && mains.iter().all(|(from, _)| *from == i);
+                // One whose original was deleted stays where it is.
+                let fillers = were.iter().enumerate().flat_map(|(j, p)| p.stickers.iter().map(move |s| (j, p, s))).filter(|(j, p, s)| {
+                    s.variant_of.as_ref().is_some_and(|of| {
+                        if p.stickers.iter().any(|x| x.id == *of) { a.stickers.contains(of) } else { *j == i }
+                    })
+                });
+                let need = if same { usize::MAX } else { STICKERS_MIN.saturating_sub(mains.len()) };
+                let to = self.pack_dir(&a.pack);
+                fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+                let mut stickers = Vec::with_capacity(mains.len());
+                for (from, s) in mains.iter().copied().chain(fillers.map(|(j, _, s)| (j, s)).take(need)) {
+                    stickers.push(if from == i { s.clone() } else { copy_over(s.clone(), &self.pack_dir(&were[from].identifier), &to, txn)? });
+                }
+                if !same {
+                    check_can_shrink(was, stickers.len())?;
+                }
+                // What isn't here any more: moved on (its files were copied) or a filler not needed.
+                for s in was.stickers.iter().filter(|s| !stickers.iter().any(|x| x.image_file == s.image_file)) {
+                    txn.retire(&to, s);
+                }
+                let pack = find_mut(d, &a.pack)?;
+                pack.stickers = stickers;
+                pack.image_data_version += 1;
+                self.arrange_tray(pack, a, mains.first().map(|(from, _)| &were[*from]), txn);
+            }
+            order.iter().map(|a| find_mut(d, &a.pack).map(|p| p.clone())).collect()
+        })
+    }
+
+    /// The first sticker is the pack's icon. Without a good new one a pack keeps the icon it has, or
+    /// starts with that of the pack its first sticker came from.
+    fn arrange_tray(&self, pack: &mut Pack, a: &Arranged, first_from: Option<&Pack>, txn: &mut Txn) {
+        let dir = self.pack_dir(&pack.identifier);
+        let has = pack.tray_image_file.as_ref().is_some_and(|t| dir.join(t).exists());
+        let name = format!("{}.png", new_id("tray_"));
+        let given = a.tray_path.as_ref().map(Path::new).filter(|t| fs::read(t).is_ok_and(|b| validate::check_tray_png(&b).is_ok()));
+        let done = match (given, first_from) {
+            (Some(t), _) => txn.bring(t, dir.join(&name)).is_ok(),
+            (None, Some(p)) if !has => p
+                .tray_image_file
+                .as_ref()
+                .filter(|t| validate::check_file_name(t, ".png").is_ok())
+                .is_some_and(|t| txn.copy(&self.pack_dir(&p.identifier).join(t), dir.join(&name)).is_ok()),
+            _ => false,
+        };
+        if done {
+            if let Some(old) = pack.tray_image_file.replace(name) {
+                txn.retire_file(&dir, &old);
+            }
+        }
     }
 
     /// Changes a sticker's emoji (and its fillers').
@@ -554,6 +648,25 @@ impl Store {
             }
         }
     }
+}
+
+/// A pack's stickers without its fillers.
+fn real(p: &Pack) -> impl Iterator<Item = &Sticker> {
+    p.stickers.iter().filter(|s| s.variant_of.is_none())
+}
+
+/// [s] for another pack: its files are copied there under new names (WhatsApp caches files by name).
+fn copy_over(s: Sticker, from: &Path, to: &Path, txn: &mut Txn) -> Result<Sticker, String> {
+    let base = new_id(if s.variant_of.is_none() { "s_" } else { "v_" });
+    let mut copy = |name: &str, ext: &str| -> Result<String, String> {
+        validate::check_file_name(name, ext)?;
+        let n = format!("{base}{ext}");
+        txn.copy(&from.join(name), to.join(&n)).map_err(|e| format!("cannot move sticker: {e}"))?;
+        Ok(n)
+    };
+    let image_file = copy(&s.image_file, ".webp")?;
+    let sound_file = s.sound_file.as_deref().map(|f| copy(f, ".opus")).transpose()?;
+    Ok(Sticker { image_file, sound_file, ..s })
 }
 
 /// The sticker at [i] as an edit sees it: a filler gets the emoji and title of the one it copies,

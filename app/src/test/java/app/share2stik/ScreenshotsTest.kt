@@ -9,9 +9,11 @@ import android.graphics.drawable.BitmapDrawable
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -106,7 +108,7 @@ class ScreenshotsTest {
     @Test fun landscape() {
         tag = "land"
         RuntimeEnvironment.setQualifiers("w800dp-h360dp-land-xhdpi")
-        library(); video(); photo()
+        library(); arrange(); video(); photo()
     }
 
     /**
@@ -162,7 +164,7 @@ class ScreenshotsTest {
         tag = t
         RuntimeEnvironment.setQualifiers("w${w}dp-h${if (w == 360) 780 else 915}dp-xhdpi")
         RuntimeEnvironment.setFontScale(font)
-        library(); empty(); video(); section(); photo(); settings(); packFile()
+        library(); arrange(); empty(); video(); section(); photo(); settings(); packFile()
     }
 
     // ---------- Screens ----------
@@ -179,6 +181,37 @@ class ScreenshotsTest {
         if (click("New pack")) { shot("dialog-new-pack"); click("Cancel") }
         if (scroll(4000f)) shot("library-end")
         close()
+    }
+
+    /** Two packs side by side, then four under each other; in both a sticker is dragged to another pack. */
+    private fun arrange() {
+        fun many(id: String, name: String, n: Int, added: Boolean) = pack(id, name, true, added, List(n) { sticker("$id-$it", "$name ${it + 1}", (it * 2 + name.length) % 9, 3000) })
+        val all = listOf(many("q1", "Reels", 30, true), many("q2", "Reels 2", 18, false), many("q3", "Cats", 9, false), many("q4", "Empty one", 0, false)).also(::store)
+        for ((n, to) in listOf(2 to "Reels 2 4", 4 to "Cats 3")) {
+            launch(); setPacks(all)
+            if (!click("Move stickers between packs")) return close()
+            all.take(n).forEach { click(it.pack.name) }
+            if (n == 2) shot("arrange-sheet")
+            click("Arrange $n packs"); shot("arrange-$n")
+            val drag = drag("Reels 3", to)
+            shot("arrange-$n-drag"); drag(); shot("arrange-$n-dropped")
+            if (n == 2 && click("Add a pack")) { shot("sheet-add-pack"); if (click("Add Cats")) shot("arrange-added") }
+            back(); if (n == 2) shot("dialog-arrange-leave")
+            click("Leave")
+            close()
+        }
+    }
+
+    /** Holds the sticker called [from] and takes it to the one called [to]; the result lets go of it. */
+    private fun drag(from: String, to: String): () -> Unit {
+        fun at(t: String) = nodes().first { n -> n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == t } }.let { it.positionInWindow + Offset(it.size.width / 2f, it.size.height / 2f) }
+        val (a, b) = at(from) to at(to)
+        val t0 = SystemClock.uptimeMillis()
+        fun touch(what: Int, p: Offset) = MotionEvent.obtain(t0, SystemClock.uptimeMillis(), what, p.x, p.y, 0).let { windows().last().first.dispatchTouchEvent(it); it.recycle() }
+        touch(MotionEvent.ACTION_DOWN, a)
+        pump(2); Thread.sleep(550); pump(4) // a long press is timed by the real clock, once the looper has started it
+        for (i in 1..10) { touch(MotionEvent.ACTION_MOVE, a + (b - a) * (i / 10f)); pump(1) }
+        return { touch(MotionEvent.ACTION_UP, b); pump() }
     }
 
     private fun empty() {

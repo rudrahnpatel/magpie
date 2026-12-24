@@ -266,6 +266,16 @@ object Core {
         invoke("move_sticker", root(root).put("pack", pack).put("sticker", sticker).put("target", target))
     }
 
+    /** A pack's new content: every sticker it ends up with except copies, in order. [trayPath]: its new icon, when the first one changed. */
+    data class Arranged(val pack: String, val stickers: List<String>, val trayPath: String?)
+
+    /** Stores a new order of stickers across several packs of one kind, all of it or nothing. */
+    fun arrangePacks(root: String, packs: List<Arranged>) {
+        val a = JSONArray()
+        packs.forEach { a.put(JSONObject().put("pack", it.pack).put("stickers", JSONArray(it.stickers)).put("tray_path", it.trayPath ?: JSONObject.NULL)) }
+        invoke("arrange_packs", root(root).put("packs", a))
+    }
+
     fun setEmojis(root: String, pack: String, stickers: List<String>, emojis: List<String>) {
         invoke("set_emojis", root(root).put("pack", pack).put("stickers", JSONArray(stickers)).put("emojis", JSONArray(emojis)))
     }

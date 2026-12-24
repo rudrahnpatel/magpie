@@ -299,6 +299,140 @@ fn move_and_emoji() {
     t.assert_clean(&q);
 }
 
+/// `(pack, ids)` as the app sends it, without new icons.
+fn order(o: &[(&str, &[&str])]) -> Vec<Arranged> {
+    o.iter().map(|(p, s)| Arranged { pack: p.to_string(), stickers: s.iter().map(|x| x.to_string()).collect(), tray_path: None }).collect()
+}
+
+fn ids(p: &Pack) -> Vec<&str> {
+    p.stickers.iter().map(|s| s.id.as_str()).collect()
+}
+
+#[test]
+fn arranging_moves_and_reorders_across_packs() {
+    let t = t();
+    let [a, b, c, idle] = [(); 4].map(|_| t.st.create_pack(None, true).unwrap().identifier);
+    let add = |p: &str, n: usize| (0..n).map(|_| t.st.add_sticker(p, &t.with_source(t.new(true, 0), 1.0)).unwrap().sticker_id).collect::<Vec<_>>();
+    let (x, y, z) = (add(&a, 4), add(&b, 3), add(&idle, 3));
+    let (was_a, was_b, was_idle) = (t.pack(&a), t.pack(&b), t.pack(&idle));
+
+    let mut o = order(&[(&a, &[&x[3], &y[0], &x[0]]), (&b, &[&y[2], &y[1]]), (&c, &[&x[2], &x[1]]), (&idle, &[&z[0], &z[1], &z[2]])]);
+    let icon = png(96, 96, 2222);
+    o[0].tray_path = Some(t.file("png", icon.clone()));
+    let out = t.st.arrange(&o).unwrap();
+    assert_eq!(out.iter().map(ids).collect::<Vec<_>>(), o.iter().map(|a| a.stickers.iter().map(String::as_str).collect::<Vec<_>>()).collect::<Vec<_>>());
+
+    // Moved: new file names, everything else the same. Stayed: the very same sticker.
+    let now = t.pack(&a);
+    assert_eq!(now.stickers[0], was_a.stickers[3]);
+    assert_ne!(now.stickers[1].image_file, was_b.stickers[0].image_file);
+    assert_eq!(now.stickers[1].project, was_b.stickers[0].project);
+    assert_eq!((now.image_data_version, t.pack(&b).image_data_version), (was_a.image_data_version + 1, was_b.image_data_version + 1));
+    assert_eq!(t.pack(&idle), was_idle, "a pack that stays as it is isn't touched");
+    assert_eq!(t.sources(), 10);
+
+    // The new icon, the old one kept without a new one, and one to start with for the empty pack.
+    assert_ne!(now.tray_image_file, was_a.tray_image_file);
+    assert_eq!(fs::read(t.st.pack_dir(&a).join(now.tray_image_file.unwrap())).unwrap(), icon);
+    assert_eq!(t.pack(&b).tray_image_file, was_b.tray_image_file);
+    assert!(t.pack(&c).tray_image_file.is_some());
+    for p in [&a, &b, &c, &idle] {
+        assert!(t.status(p).issues.is_empty(), "{:?}", t.status(p).issues);
+        t.assert_clean(p);
+    }
+}
+
+#[test]
+fn arranging_swaps_between_full_packs() {
+    let t = t();
+    let [a, b] = [(); 2].map(|_| t.st.create_pack(None, false).unwrap().identifier);
+    for p in [&a, &b] {
+        for _ in 0..STICKERS_MAX {
+            t.st.add_sticker(p, &t.new(false, 0)).unwrap();
+        }
+    }
+    let (pa, pb) = (t.pack(&a), t.pack(&b));
+    let (mut x, mut y) = (ids(&pa), ids(&pb));
+    y.push(x.pop().unwrap());
+    let e = t.st.arrange(&order(&[(&a, &x), (&b, &y)])).unwrap_err();
+    assert!(e.contains("31"), "{e}");
+    assert_eq!((t.pack(&a), t.pack(&b)), (pa.clone(), pb.clone()));
+    x.insert(0, y.remove(0));
+    t.st.arrange(&order(&[(&a, &x), (&b, &y)])).unwrap();
+    assert_eq!((ids(&t.pack(&a)), ids(&t.pack(&b))), (x, y));
+    t.assert_clean(&a);
+    t.assert_clean(&b);
+}
+
+#[test]
+fn arranging_takes_fillers_only_where_needed() {
+    let t = t();
+    let [a, b] = [(); 2].map(|_| t.st.create_pack(None, false).unwrap().identifier);
+    let x = t.st.add_sticker(&a, &t.new(false, 2)).unwrap().sticker_id;
+    let y: Vec<String> = (0..2).map(|_| t.st.add_sticker(&b, &t.new(false, 0)).unwrap().sticker_id).collect();
+    // Into a pack of two: one place left to fill, none once the sticker itself is there.
+    t.st.arrange(&order(&[(&a, &[]), (&b, &[&y[0], &x, &y[1]])])).unwrap();
+    assert_eq!((t.pack(&a).stickers.len(), ids(&t.pack(&b))), (0, vec![y[0].as_str(), &x, &y[1]]));
+    t.assert_clean(&a);
+    t.assert_clean(&b);
+
+    // Swapped with another: its fillers go along, and the pack in WhatsApp may not fall below 3.
+    let [c, e] = [(); 2].map(|_| t.st.create_pack(None, false).unwrap().identifier);
+    let v = t.st.add_sticker(&c, &t.new(false, 2)).unwrap().sticker_id;
+    let w = t.st.add_sticker(&e, &t.new(false, 0)).unwrap().sticker_id;
+    t.st.set_added(&c, true).unwrap();
+    let before = (t.pack(&c), t.pack(&e));
+    assert!(t.st.arrange(&order(&[(&c, &[&w]), (&e, &[&v])])).unwrap_err().contains("at least 3"));
+    assert_eq!((t.pack(&c), t.pack(&e)), before);
+    t.assert_clean(&c);
+    t.assert_clean(&e);
+    t.st.set_added(&c, false).unwrap();
+    t.st.arrange(&order(&[(&c, &[&w]), (&e, &[&v])])).unwrap();
+    assert_eq!((t.pack(&c).stickers.len(), t.pack(&e).stickers.len()), (1, 3));
+    assert!(t.status(&e).ready, "{:?}", t.status(&e).issues);
+    t.assert_clean(&c);
+    t.assert_clean(&e);
+
+    // Only the order changes: every filler stays.
+    let u = t.st.add_sticker(&e, &t.new(false, 0)).unwrap().sticker_id;
+    t.st.arrange(&order(&[(&e, &[&u, &v]), (&c, &[&w])])).unwrap();
+    assert_eq!(ids(&t.pack(&e))[..2], [u.as_str(), &v]);
+    assert_eq!(t.pack(&e).stickers.len(), 3);
+    t.assert_clean(&e);
+}
+
+#[test]
+fn a_wrong_arrangement_changes_nothing() {
+    let t = t();
+    let [a, b] = [(); 2].map(|_| t.st.create_pack(None, true).unwrap().identifier);
+    let still = t.st.create_pack(None, false).unwrap().identifier;
+    let x: Vec<String> = (0..3).map(|_| t.st.add_sticker(&a, &t.new(true, 0)).unwrap().sticker_id).collect();
+    let y = t.st.add_sticker(&b, &t.new(true, 0)).unwrap().sticker_id;
+    let json = fs::read(t.root.path().join("packs.json")).unwrap();
+    let all: &[&str] = &[&x[0], &x[1], &x[2]];
+    for (what, o) in [
+        ("one is missing", order(&[(&a, &[&x[0], &x[1]]), (&b, &[&y])])),
+        ("one is there twice", order(&[(&a, all), (&b, &[&y, &x[0]])])),
+        ("one is unknown", order(&[(&a, all), (&b, &[&y, "s_gone"])])),
+        ("one is in a pack that isn't listed", order(&[(&a, &[&x[0], &x[1], &x[2], &y])])),
+        ("a pack is listed twice", order(&[(&a, all), (&a, &[])])),
+        ("a pack is gone", order(&[(&a, all), ("pack_gone", &[])])),
+        ("the kinds differ", order(&[(&a, &[&x[0], &x[1]]), (&still, &[&x[2]])])),
+    ] {
+        assert!(t.st.arrange(&o).is_err(), "{what}");
+        assert_eq!(fs::read(t.root.path().join("packs.json")).unwrap(), json, "{what}");
+        for p in [&a, &b, &still] {
+            t.assert_clean(p);
+        }
+    }
+    // A file that can't be copied: the ones copied before it are gone again.
+    let lost = t.pack(&a).stickers[1].image_file.clone();
+    fs::remove_file(t.st.pack_dir(&a).join(&lost)).unwrap();
+    assert!(t.st.arrange(&order(&[(&a, &[&x[2]]), (&b, &[&y, &x[0], &x[1]])])).is_err());
+    assert_eq!(fs::read(t.root.path().join("packs.json")).unwrap(), json);
+    t.assert_clean(&b);
+}
+
 #[test]
 fn packs_from_before_edit_projects_load_unchanged() {
     let old = include_str!("../tests/fixtures/packs_before_edit.json");

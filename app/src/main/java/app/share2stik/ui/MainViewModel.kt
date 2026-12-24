@@ -2,6 +2,7 @@ package app.share2stik.ui
 
 import android.app.Application
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -167,7 +168,7 @@ sealed interface Editor {
 }
 
 /** WhatsApp's limit (store.rs MAX_PACKS). */
-private const val MAX_PACKS = 10
+internal const val MAX_PACKS = 10
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
@@ -225,10 +226,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        viewModelScope.launch {
-            _packs.value = withContext(Dispatchers.IO) {
-                runCatching { syncWithWhatsApp(Core.listPacks(root)) }.getOrElse { say(it.message ?: "Couldn't read packs"); emptyList() }
-            }
+        viewModelScope.launch { reload() }
+    }
+
+    private suspend fun reload() {
+        _packs.value = withContext(Dispatchers.IO) {
+            runCatching { syncWithWhatsApp(Core.listPacks(root)) }.getOrElse { say(it.message ?: "Couldn't read packs"); emptyList() }
         }
     }
 
@@ -1298,6 +1301,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Stores the arrange screen's [draft] of [packs], all of it or nothing. [then] hears whether it worked, once the packs are read again. */
+    fun arrange(draft: List<Lane>, packs: List<Core.PackEntry>, then: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val icons = draft.map { arrangedIcon(it, packs) }
+                    try {
+                        Core.arrangePacks(root, draft.zip(icons) { l, icon -> Core.Arranged(l.pack, l.stickers, icon?.absolutePath) })
+                    } finally {
+                        icons.forEach { it?.delete() }
+                    }
+                }
+            }
+            say(r.fold({ Arrange.savedNote(draft, packs) }, { it.message ?: "Failed" }))
+            notifyWhatsApp()
+            reload()
+            then(r.isSuccess)
+        }
+    }
+
+    /** A pack's icon is its first sticker: a new one when that changes; null = the core keeps or finds one. */
+    private fun arrangedIcon(l: Lane, packs: List<Core.PackEntry>): File? {
+        val first = l.stickers.firstOrNull() ?: return null
+        if (packs.firstOrNull { it.pack.identifier == l.pack }?.pack?.own()?.firstOrNull()?.id == first) return null
+        val p = packs.firstOrNull { e -> e.pack.stickers.any { it.id == first } }?.pack ?: return null
+        return runCatching {
+            val picture = BitmapFactory.decodeFile(imageFile(p.identifier, p.stickers.first { it.id == first }.imageFile).absolutePath)
+            File.createTempFile("icon", ".png", ctx.cacheDir).also { StickerImage.writeTray(picture, it) }
+        }.getOrNull()
+    }
+
     private val _projects = MutableStateFlow<Core.ProjectsUsage?>(null)
     /** Space the edit projects take (Settings); null until read. */
     val projects: StateFlow<Core.ProjectsUsage?> = _projects
@@ -1316,7 +1350,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun createPack(name: String?, animated: Boolean) = libraryOp { Core.createPack(root, name, animated) }
+    /** [then] gets the new pack's id once it is among [packs]. */
+    fun createPack(name: String?, animated: Boolean, then: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val made = withContext(Dispatchers.IO) { runCatching { Core.createPack(root, name, animated).identifier } }
+            made.onFailure { say(it.message ?: "Failed") }
+            notifyWhatsApp()
+            reload()
+            made.onSuccess(then)
+        }
+    }
     fun markAdded(pack: String) = libraryOp { Core.setAdded(root, pack, true) }
 
     private fun libraryOp(op: () -> Unit) {

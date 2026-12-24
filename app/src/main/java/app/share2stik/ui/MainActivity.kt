@@ -42,6 +42,8 @@ class MainActivity : ComponentActivity() {
                 val log by vm.log.collectAsStateWithLifecycle()
                 var settings by rememberSaveable { mutableStateOf(false) }
                 var openPack by rememberSaveable { mutableStateOf<String?>(null) }
+                // The packs on the arrange screen, in its order; it opens over home.
+                var arranged by rememberSaveable { mutableStateOf(emptyList<String>()) }
                 val packs by vm.packs.collectAsStateWithLifecycle()
                 val home = editor is Editor.Closed && photo == null
                 // Keeps the scroll positions of home and a pack while an editor covers them.
@@ -56,9 +58,12 @@ class MainActivity : ComponentActivity() {
                     photo != null -> PhotoSoundScreen(photoVm, vm, photo!!)
                     editor is Editor.Closed -> {
                         val pack = packs.firstOrNull { it.pack.identifier == openPack }
-                        kept.SaveableStateProvider(pack?.pack?.identifier ?: "home") {
+                        val together = arranged.mapNotNull { id -> packs.firstOrNull { it.pack.identifier == id } }
+                        if (together.size > 1) kept.SaveableStateProvider("arrange") {
+                            ArrangeScreen(vm, together, packs, onAdd = { arranged = arranged + it }, onClose = { arranged = emptyList(); kept.removeState("arrange") })
+                        } else kept.SaveableStateProvider(pack?.pack?.identifier ?: "home") {
                             if (pack != null) PackScreen(vm, pack, onBack = { openPack = null }, onEditPhoto = photoVm::openEdit)
-                            else LibraryScreen(vm, onSettings = { settings = true }, onOpenPack = { openPack = it }, onPhoto = ::openPhoto, onEditPhoto = photoVm::openEdit)
+                            else LibraryScreen(vm, onSettings = { settings = true }, onOpenPack = { openPack = it }, onArrange = { arranged = it }, onPhoto = ::openPhoto, onEditPhoto = photoVm::openEdit)
                         }
                     }
                     section != null -> SectionPickerScreen(section!!, log, onClose = { vm.cancel() })
